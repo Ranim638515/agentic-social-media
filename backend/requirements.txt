@@ -5,6 +5,12 @@ alembic
 psycopg[binary]
 pydantic-settings
 python-dotenv
+python-multipart
+email-validator
+bcrypt
+pyjwt
 langgraph
 celery
 redis
+httpx
+pytest

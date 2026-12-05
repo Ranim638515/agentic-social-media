@@ -2,26 +2,32 @@ from typing import TypedDict, Optional
 
 
 class PostState(TypedDict, total=False):
-    """Etat partage entre tous les agents (brouillon a valider ensemble)."""
+    """Etat partage entre tous les agents."""
 
     # Entree
     tenant_id: str
     campaign_goal: str
+    business_description: str
+    start_date: str          # format YYYY-MM-DD
+    posts_per_week: int      # defaut 4 (applique par l'agent 3)
+    weeks: int               # defaut 1 (applique par l'agent 3)
 
     # Ranim
     brand_profile: dict
     research_report: dict
+    brand_memory: list
     content_plan: dict
+    current_item: dict
     post_draft: dict
 
     # Emna
     visual_asset: dict
     quality_report: dict
-    decision: str  # "accept" ou "revise"
+    decision: str            # "accept" ou "revise"
     publication_results: dict
     analytics_report: dict
     recommendations: dict
 
-    # Validation humaine (ensemble)
-    approval_status: str  # "approved", "edited", "revision", "rejected"
+    # Validation humaine
+    approval_status: str     # "approved", "edited", "revision", "rejected"
     approved_version: Optional[int]
