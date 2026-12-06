@@ -24,10 +24,19 @@ class PostState(TypedDict, total=False):
     visual_asset: dict
     quality_report: dict
     decision: str            # "accept" ou "revise"
+    revision_count: int      # compteur de boucle qualite (max_quality_revisions)
+    revision_target: str     # "content" | "visual" | "both" | ""
     publication_results: dict
     analytics_report: dict
     recommendations: dict
 
+    # Contexte base de donnees / orchestration
+    campaign_id: str
+    post_id: str
+    target_platforms: list[str]
+    scheduled_at: str
+
     # Validation humaine
     approval_status: str     # "approved", "edited", "revision", "rejected"
     approved_version: Optional[int]
+    human_feedback: str

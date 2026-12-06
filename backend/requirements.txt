@@ -14,3 +14,6 @@ celery
 redis
 httpx
 pytest
+cryptography
+pgvector
+pillow

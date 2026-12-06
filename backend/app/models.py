@@ -4,10 +4,31 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (JSON, Boolean, DateTime, ForeignKey, Integer, String,
-                        Text, Uuid)
+                        Text, TypeDecorator, Uuid)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
+
+try:
+    from pgvector.sqlalchemy import Vector as PgVector
+except ImportError:  # pragma: no cover
+    PgVector = None
+
+
+class VectorType(TypeDecorator):
+    """Utilise pgvector.Vector sur PostgreSQL et JSON sur SQLite pour les tests."""
+
+    impl = JSON
+    cache_ok = True
+
+    def __init__(self, dim: int = 64):
+        super().__init__()
+        self.dim = dim
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "postgresql" and PgVector is not None:
+            return dialect.type_descriptor(PgVector(self.dim))
+        return dialect.type_descriptor(JSON())
 
 
 def now():
@@ -100,10 +121,12 @@ class Post(Base):
     tenant_id: Mapped[uuid.UUID] = tenant_fk()
     campaign_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("campaigns.id"))
     platform: Mapped[str] = mapped_column(String(20))
+    format: Mapped[str] = mapped_column(String(30), default="image")
     title: Mapped[str] = mapped_column(String(300), default="")
     caption: Mapped[str] = mapped_column(Text, default="")
     cta: Mapped[str] = mapped_column(String(300), default="")
     hashtags: Mapped[list] = mapped_column(JSON, default=list)
+    quality_report: Mapped[dict] = mapped_column(JSON, default=dict)
     # draft | in_review | approved | scheduled | published | rejected
     status: Mapped[str] = mapped_column(String(30), default="draft")
     # Incremente a chaque modification : sert a invalider une approbation
@@ -157,12 +180,28 @@ class Analytics(Base):
 
 
 class BrandMemory(Base):
-    """Memoire de marque. La colonne vectorielle (pgvector) sera ajoutee plus tard."""
+    """Memoire de marque avec embedding vectoriel (pgvector sur PostgreSQL, JSON sur SQLite)."""
     __tablename__ = "brand_memories"
     id: Mapped[uuid.UUID] = pk()
     tenant_id: Mapped[uuid.UUID] = tenant_fk()
     content: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[list | None] = mapped_column(VectorType(64), nullable=True)
     extra: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class WorkflowCheckpoint(Base):
+    """Persistance LangGraph (checkpointer SQLAlchemy multi-tenant)."""
+    __tablename__ = "workflow_checkpoints"
+    id: Mapped[uuid.UUID] = pk()
+    thread_id: Mapped[str] = mapped_column(String(200), index=True)
+    checkpoint_ns: Mapped[str] = mapped_column(String(200), default="", index=True)
+    checkpoint_id: Mapped[str] = mapped_column(String(200), index=True)
+    parent_checkpoint_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    checkpoint_type: Mapped[str] = mapped_column(String(100), default="msgpack")
+    checkpoint_data: Mapped[str] = mapped_column(Text)
+    metadata_data: Mapped[str] = mapped_column(Text, default="{}")
+    writes_data: Mapped[str] = mapped_column(Text, default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 

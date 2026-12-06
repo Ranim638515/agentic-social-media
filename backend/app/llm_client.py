@@ -18,11 +18,11 @@ class LLMError(RuntimeError):
 
 def complete(system: str, user: str) -> str:
     """Appelle le fournisseur et renvoie le texte de la reponse (JSON attendu)."""
-    if not settings.llm_api_key:
+    provider = settings.llm_provider.lower()
+    if provider != "ollama" and not settings.llm_api_key:
         raise LLMError("LLM_API_KEY est vide dans le fichier .env")
     if not settings.llm_model:
         raise LLMError("LLM_MODEL est vide dans le fichier .env")
-    provider = settings.llm_provider.lower()
     try:
         if provider == "openai":
             r = httpx.post(
@@ -51,11 +51,25 @@ def complete(system: str, user: str) -> str:
             )
             r.raise_for_status()
             return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        if provider == "ollama":
+            r = httpx.post(
+                f"{settings.ollama_base_url.rstrip('/')}/api/chat",
+                json={
+                    "model": settings.llm_model,
+                    "messages": [{"role": "system", "content": system},
+                                 {"role": "user", "content": user}],
+                    "format": "json",
+                    "stream": False,
+                },
+                timeout=settings.llm_timeout,
+            )
+            r.raise_for_status()
+            return r.json()["message"]["content"]
     except httpx.HTTPStatusError as e:
         raise LLMError(f"Erreur du fournisseur ({e.response.status_code}) : {e.response.text[:300]}")
     except httpx.HTTPError as e:
         raise LLMError(f"Connexion impossible au fournisseur : {e}")
-    raise LLMError(f"LLM_PROVIDER inconnu : {settings.llm_provider} (openai ou gemini)")
+    raise LLMError(f"LLM_PROVIDER inconnu : {settings.llm_provider} (openai, gemini ou ollama)")
 
 
 def _extract_json(text: str) -> str:

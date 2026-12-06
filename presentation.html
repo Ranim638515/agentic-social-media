@@ -1,0 +1,1076 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agentic AI for Social Media Management — Soutenance</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #F8FAFC;
+      --surface: #FFFFFF;
+      --surface-subtle: #F1F5F9;
+      --border: #E2E8F0;
+      --border-focus: #CBD5E1;
+      --text-main: #0F172A;
+      --text-muted: #64748B;
+      --text-light: #94A3B8;
+      
+      /* Pastels & Accents */
+      --lavender: #8B5CF6;
+      --lavender-soft: #EDE9FE;
+      --lavender-border: #DDD6FE;
+      
+      --sky: #0284C7;
+      --sky-soft: #E0F2FE;
+      --sky-border: #BAE6FD;
+      
+      --mint: #059669;
+      --mint-soft: #D1FAE5;
+      --mint-border: #A7F3D0;
+      
+      --coral: #E11D48;
+      --coral-soft: #FFE4E6;
+      --coral-border: #FECDD3;
+      
+      --amber: #D97706;
+      --amber-soft: #FEF3C7;
+      --amber-border: #FDE68A;
+      
+      --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
+      --shadow-md: 0 4px 12px -2px rgba(15, 23, 42, 0.06), 0 2px 4px -2px rgba(15, 23, 42, 0.04);
+      --shadow-lg: 0 12px 28px -6px rgba(15, 23, 42, 0.08), 0 4px 10px -2px rgba(15, 23, 42, 0.03);
+      --radius-sm: 8px;
+      --radius-md: 14px;
+      --radius-lg: 20px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg);
+      color: var(--text-main);
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+      user-select: none;
+    }
+
+    /* Container global */
+    .deck-container {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      padding: 30px;
+    }
+
+    /* Barre de progression supérieure */
+    .progress-bar-container {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 4px;
+      background: var(--border);
+      z-index: 100;
+    }
+    .progress-bar {
+      height: 100%;
+      background: linear-gradient(90deg, var(--sky), var(--lavender), var(--coral));
+      width: 12.5%;
+      transition: width 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    /* Cadre Slide */
+    .slide-wrapper {
+      position: relative;
+      width: 1280px;
+      max-width: 95vw;
+      height: 720px;
+      max-height: 88vh;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .slide {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      padding: 44px 56px 40px;
+      display: flex;
+      flex-direction: column;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(30px);
+      transition: all 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .slide.active {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(0);
+    }
+
+    .slide.prev {
+      opacity: 0;
+      transform: translateX(-30px);
+    }
+
+    /* En-tête de slide */
+    .slide-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 24px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+    }
+    .header-left {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      width: fit-content;
+    }
+    .pill-lavender { background: var(--lavender-soft); color: var(--lavender); border: 1px solid var(--lavender-border); }
+    .pill-sky { background: var(--sky-soft); color: var(--sky); border: 1px solid var(--sky-border); }
+    .pill-mint { background: var(--mint-soft); color: var(--mint); border: 1px solid var(--mint-border); }
+    .pill-coral { background: var(--coral-soft); color: var(--coral); border: 1px solid var(--coral-border); }
+    .pill-amber { background: var(--amber-soft); color: var(--amber); border: 1px solid var(--amber-border); }
+
+    .slide-title {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 26px;
+      font-weight: 700;
+      color: var(--text-main);
+      line-height: 1.2;
+    }
+    .slide-subtitle {
+      font-size: 13.5px;
+      color: var(--text-muted);
+      font-weight: 400;
+    }
+    .speaker-badge {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 14px;
+      border-radius: 8px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    /* Corps de la slide */
+    .slide-content {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      position: relative;
+    }
+
+    /* Pied de page de la slide */
+    .slide-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: auto;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--text-light);
+    }
+
+    /* Grilles et Layouts */
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+
+    /* Cartes & Panneaux */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 20px;
+      box-shadow: var(--shadow-sm);
+      transition: all 0.25s ease;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+    .card:hover {
+      box-shadow: var(--shadow-md);
+      transform: translateY(-2px);
+    }
+    .card-accent-top {
+      border-top-width: 3px;
+    }
+    .card-lavender { border-top-color: var(--lavender); }
+    .card-sky { border-top-color: var(--sky); }
+    .card-mint { border-top-color: var(--mint); }
+    .card-coral { border-top-color: var(--coral); }
+    .card-amber { border-top-color: var(--amber); }
+
+    .card-num {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 20px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .card-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text-main);
+      margin-bottom: 8px;
+    }
+    .card-body {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      line-height: 1.55;
+    }
+    .card-body p + p { margin-top: 6px; }
+
+    /* Mockups & Visuals */
+    .mockup-post {
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: var(--shadow-md);
+      width: 100%;
+      max-width: 320px;
+      margin: 0 auto;
+    }
+    .mockup-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .mockup-avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #FF6B6B, #9B51E0);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      font-weight: 700;
+      font-size: 13px;
+    }
+    .mockup-meta { font-size: 12px; }
+    .mockup-user { font-weight: 700; color: #1E293B; }
+    .mockup-location { font-size: 10px; color: #94A3B8; }
+    .mockup-image {
+      width: 100%;
+      height: 160px;
+      background: linear-gradient(135deg, #EEF2FF, #E0E7FF);
+      border-radius: 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #4F46E5;
+      font-weight: 600;
+      font-size: 12px;
+      gap: 6px;
+      border: 1px dashed #C7D2FE;
+      margin-bottom: 10px;
+    }
+    .mockup-caption {
+      font-size: 11px;
+      line-height: 1.4;
+      color: #334155;
+    }
+    .mockup-tags {
+      color: #2563EB;
+      font-weight: 600;
+      font-size: 10.5px;
+      margin-top: 4px;
+    }
+
+    /* HITL Mockup */
+    .hitl-panel {
+      background: #FFFFFF;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .hitl-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .hitl-btn:hover { transform: scale(1.02); }
+    .hitl-approve { background: var(--mint-soft); color: var(--mint); border-color: var(--mint-border); }
+    .hitl-edit { background: var(--sky-soft); color: var(--sky); border-color: var(--sky-border); }
+    .hitl-revise { background: var(--amber-soft); color: var(--amber); border-color: var(--amber-border); }
+    .hitl-reject { background: var(--coral-soft); color: var(--coral); border-color: var(--coral-border); }
+
+    /* Constellation Slide 1 */
+    .hero-network {
+      position: relative;
+      width: 100%;
+      height: 280px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .agent-node {
+      position: absolute;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: white;
+      border: 1.5px solid var(--border);
+      font-size: 11px;
+      font-weight: 700;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.3s ease;
+    }
+    .agent-node:hover {
+      box-shadow: var(--shadow-md);
+      transform: scale(1.05);
+    }
+    .agent-center {
+      padding: 18px 24px;
+      border-radius: 20px;
+      background: linear-gradient(135deg, var(--sky), var(--lavender));
+      color: white;
+      font-family: 'Space Grotesk', sans-serif;
+      font-weight: 700;
+      font-size: 17px;
+      box-shadow: var(--shadow-lg);
+      z-index: 2;
+    }
+
+    /* Barre de contrôle basse */
+    .controls-bar {
+      position: fixed;
+      bottom: 16px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      background: rgba(255, 255, 255, 0.95);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 8px 18px;
+      box-shadow: var(--shadow-md);
+      z-index: 99;
+    }
+    .nav-btn {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: bold;
+      transition: all 0.15s ease;
+    }
+    .nav-btn:hover {
+      background: var(--surface);
+      border-color: var(--text-muted);
+      transform: scale(1.05);
+    }
+    .slide-counter {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+    .timer-badge {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--sky);
+      background: var(--sky-soft);
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .fs-btn {
+      background: none;
+      border: none;
+      cursor: pointer;
+      color: var(--text-muted);
+      font-size: 14px;
+      padding: 4px;
+    }
+    .fs-btn:hover { color: var(--text-main); }
+  </style>
+</head>
+<body>
+
+  <!-- Barre de progression -->
+  <div class="progress-bar-container">
+    <div class="progress-bar" id="progressBar"></div>
+  </div>
+
+  <div class="deck-container">
+    <div class="slide-wrapper">
+
+      <!-- ============================================================== -->
+      <!-- SLIDE 1 : COUVERTURE & VISION                                  -->
+      <!-- ============================================================== -->
+      <div class="slide active" id="slide-1">
+        <div class="slide-header">
+          <div class="header-left">
+            <span class="pill pill-sky">Ingénierie des Systèmes Agentiques Autonomes</span>
+            <h1 class="slide-title">Agentic AI for Social Media Management</h1>
+            <p class="slide-subtitle">Plateforme SaaS multi-agents avec validation humaine obligatoire pour Instagram & Facebook</p>
+          </div>
+          <div class="speaker-badge">Binôme : Ranim & Emna</div>
+        </div>
+
+        <div class="slide-content">
+          <div class="grid-2" style="align-items: center;">
+            <div style="display: flex; flex-direction: column; gap: 16px;">
+              <span class="pill pill-lavender" style="font-size: 12px; padding: 6px 14px;">Vision & Innovation</span>
+              <h2 style="font-size: 32px; font-weight: 800; line-height: 1.25; color: var(--text-main);">
+                De la génération isolée à <span style="color: var(--sky);">l'orchestration intelligente</span> de bout en bout.
+              </h2>
+              <p style="font-size: 14px; color: var(--text-muted); line-height: 1.6;">
+                Un écosystème autonome où <strong>10 agents spécialisés</strong> collaborent, utilisent des outils temps réel, s'auto-évaluent et capitalisent sur chaque campagne via une mémoire vectorielle.
+              </p>
+              <div style="display: flex; gap: 10px; margin-top: 8px;">
+                <div style="padding: 10px 14px; background: var(--surface-subtle); border-radius: 8px; border: 1px solid var(--border);">
+                  <div style="font-size: 18px; font-weight: 800; color: var(--sky);">10</div>
+                  <div style="font-size: 11px; color: var(--text-muted);">Agents autonomes</div>
+                </div>
+                <div style="padding: 10px 14px; background: var(--surface-subtle); border-radius: 8px; border: 1px solid var(--border);">
+                  <div style="font-size: 18px; font-weight: 800; color: var(--lavender);">1</div>
+                  <div style="font-size: 11px; color: var(--text-muted);">Orchestrateur LangGraph</div>
+                </div>
+                <div style="padding: 10px 14px; background: var(--surface-subtle); border-radius: 8px; border: 1px solid var(--border);">
+                  <div style="font-size: 18px; font-weight: 800; color: var(--mint);">100%</div>
+                  <div style="font-size: 11px; color: var(--text-muted);">Human-in-the-Loop</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Constellation graphique -->
+            <div class="hero-network">
+              <div class="agent-center">LangGraph<br><span style="font-size: 11px; font-weight: 400; opacity: 0.9;">Orchestrateur</span></div>
+              <div class="agent-node" style="top: 15px; left: 30px; border-color: var(--sky-border); color: var(--sky);">🏢 Business (1)</div>
+              <div class="agent-node" style="top: 15px; right: 30px; border-color: var(--sky-border); color: var(--sky);">🔍 Research (2)</div>
+              <div class="agent-node" style="top: 105px; left: 0px; border-color: var(--lavender-border); color: var(--lavender);">📅 Strategy (3)</div>
+              <div class="agent-node" style="top: 105px; right: 0px; border-color: var(--lavender-border); color: var(--lavender);">✍️ Content (4)</div>
+              <div class="agent-node" style="bottom: 80px; left: 30px; border-color: var(--coral-border); color: var(--coral);">🎨 Visual (5)</div>
+              <div class="agent-node" style="bottom: 80px; right: 30px; border-color: var(--amber-border); color: var(--amber);">🛡️ Quality (7)</div>
+              <div class="agent-node" style="bottom: 10px; left: 100px; border-color: var(--mint-border); color: var(--mint);">🚀 Publishing (8)</div>
+              <div class="agent-node" style="bottom: 10px; right: 100px; border-color: var(--mint-border); color: var(--mint);">🧠 Learning (10)</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-footer">
+          <span>Soutenance Projets 2026</span>
+          <span>Slide 01 / 08</span>
+        </div>
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- SLIDE 2 : LE CONTEXTE & LA RUPTURE AGENTIQUE                  -->
+      <!-- ============================================================== -->
+      <div class="slide" id="slide-2">
+        <div class="slide-header">
+          <div class="header-left">
+            <span class="pill pill-coral">02 · Problématique & Rupture</span>
+            <h2 class="slide-title">Pourquoi une approche agentique ?</h2>
+            <p class="slide-subtitle">D'un processus fragmenté et manuel vers un système autonome coordonné</p>
+          </div>
+          <div class="speaker-badge">Présenté par : Ranim</div>
+        </div>
+
+        <div class="slide-content">
+          <div class="grid-2">
+            <!-- Colonne Gauche : Le problème -->
+            <div class="card card-accent-top card-coral" style="background: #FFFBFB;">
+              <div class="card-num" style="color: var(--coral);">01</div>
+              <div class="card-title">La réalité actuelle & les limites de l'IA classique</div>
+              <div class="card-body" style="display: flex; flex-direction: column; gap: 10px;">
+                <p><strong>Fragmentation extrême :</strong> Gérer une marque exige veille, calendrier, rédaction, formats visuels, tags et modération — des outils disparates.</p>
+                <p><strong>Le piège du simple prompt :</strong> "Génère-moi 5 posts" produit du contenu générique, hors charte graphique, sans sources vérifiées et sans mémoire.</p>
+                <div style="background: white; border: 1px solid var(--coral-border); border-radius: 8px; padding: 10px; font-size: 11.5px; color: var(--coral);">
+                  ⚠️ <strong>Absence de contrôle :</strong> Aucun système réflexif de vérification ni boucle de rétroaction sur la performance passée.
+                </div>
+              </div>
+            </div>
+
+            <!-- Colonne Droite : La solution Agentic -->
+            <div class="card card-accent-top card-sky" style="background: #F8FAFD;">
+              <div class="card-num" style="color: var(--sky);">02</div>
+              <div class="card-title">Notre rupture : Les Patrons Agentiques</div>
+              <div class="card-body" style="display: flex; flex-direction: column; gap: 10px;">
+                <p><strong>Planning Pattern :</strong> L'objectif global est décomposé en sous-stratégies et calendrier éditorial équilibré.</p>
+                <p><strong>Tool Use & Multimodalité :</strong> Recherche web en direct pour les tendances réelles et génération visuelle aux ratios Meta (1:1, 4:5).</p>
+                <p><strong>Reflection & Critic :</strong> Un agent auditeur qualité inspecte le résultat et ordonne des réécritures ciblées.</p>
+                <div style="background: white; border: 1px solid var(--sky-border); border-radius: 8px; padding: 10px; font-size: 11.5px; color: var(--sky);">
+                  🎯 <strong>Gouvernance :</strong> Aucune publication sans approbation humaine certifiée (Human-in-the-Loop).
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-footer">
+          <span>Agentic AI for Social Media Management</span>
+          <span>Slide 02 / 08</span>
+        </div>
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- SLIDE 3 : ARCHITECTURE SAAS & MULTI-TENANT                     -->
+      <!-- ============================================================== -->
+      <div class="slide" id="slide-3">
+        <div class="slide-header">
+          <div class="header-left">
+            <span class="pill pill-lavender">03 · Architecture Système</span>
+            <h2 class="slide-title">Architecture SaaS Multi-Tenant & Contrat d'État</h2>
+            <p class="slide-subtitle">Isolation stricte des entreprises clientes et synchronisation via PostState</p>
+          </div>
+          <div class="speaker-badge">Présenté par : Ranim</div>
+        </div>
+
+        <div class="slide-content">
+          <!-- Blocs horizontaux de la stack -->
+          <div class="grid-4" style="margin-bottom: 20px;">
+            <div class="card" style="text-align: center; padding: 14px;">
+              <span class="pill pill-sky" style="margin: 0 auto 8px;">Frontend</span>
+              <div style="font-weight: 700; font-size: 13px;">React + TypeScript</div>
+              <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">Validation HITL, preview & calendrier</div>
+            </div>
+            <div class="card" style="text-align: center; padding: 14px;">
+              <span class="pill pill-lavender" style="margin: 0 auto 8px;">Backend API</span>
+              <div style="font-weight: 700; font-size: 13px;">FastAPI (Python)</div>
+              <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">Routes REST, auth & multi-tenant</div>
+            </div>
+            <div class="card" style="text-align: center; padding: 14px;">
+              <span class="pill pill-mint" style="margin: 0 auto 8px;">Données & Vecteurs</span>
+              <div style="font-weight: 700; font-size: 13px;">PostgreSQL + pgvector</div>
+              <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">Checkpointer & mémoire sémantique</div>
+            </div>
+            <div class="card" style="text-align: center; padding: 14px;">
+              <span class="pill pill-amber" style="margin: 0 auto 8px;">Asynchrone</span>
+              <div style="font-weight: 700; font-size: 13px;">Celery + Redis</div>
+              <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">Programmation & Meta Graph API</div>
+            </div>
+          </div>
+
+          <!-- Détail PostState & Multi-tenant -->
+          <div class="grid-2">
+            <div class="card" style="background: var(--surface-subtle);">
+              <div style="font-weight: 700; font-size: 13px; color: var(--text-main); margin-bottom: 6px; display: flex; align-items: center; gap: 8px;">
+                <span>📦</span> Contrat d'interface <code>PostState</code> (TypedDict)
+              </div>
+              <p style="font-size: 12px; color: var(--text-muted); line-height: 1.5;">
+                Chaque agent est une fonction pure recevant l'état complet et retournant uniquement ses mutations. Garantit l'absence d'effets de bord et la traçabilité intégrale du cycle de vie du post.
+              </p>
+            </div>
+            <div class="card" style="background: var(--surface-subtle);">
+              <div style="font-weight: 700; font-size: 13px; color: var(--text-main); margin-bottom: 6px; display: flex; align-items: center; gap: 8px;">
+                <span>🔒</span> Sécurité & Isolation Multi-Tenant
+              </div>
+              <p style="font-size: 12px; color: var(--text-muted); line-height: 1.5;">
+                Chaque entreprise possède son <code>tenant_id</code> étanche. Les tokens d'accès Meta OAuth sont <strong>chiffrés au repos</strong> (AES-256) et ne transitent jamais côté client.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-footer">
+          <span>Agentic AI for Social Media Management</span>
+          <span>Slide 03 / 08</span>
+        </div>
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- SLIDE 4 : CHAÎNE STRATÉGIQUE (RANIM)                           -->
+      <!-- ============================================================== -->
+      <div class="slide" id="slide-4">
+        <div class="slide-header">
+          <div class="header-left">
+            <span class="pill pill-sky">04 · Chaîne Stratégique Amont</span>
+            <h2 class="slide-title">Comprendre la Marque, Veiller & Planifier</h2>
+            <p class="slide-subtitle">Construire des fondations éditoriales solides avant la moindre ligne de texte</p>
+          </div>
+          <div class="speaker-badge">Responsable : Ranim</div>
+        </div>
+
+        <div class="slide-content">
+          <div class="grid-3">
+            <div class="card card-accent-top card-sky">
+              <div class="card-num" style="color: var(--sky);">Agent 1</div>
+              <div class="card-title">Business Understanding</div>
+              <div class="card-body">
+                <p><strong>Mission :</strong> Analyser la marque et formaliser son identité structurée.</p>
+                <p><strong>Entrées :</strong> Description, URLs, documents, cibles et catalogues.</p>
+                <p><strong>Sortie Pydantic :</strong> <code>brand_profile</code> (ton, cibles démographiques, palette de couleurs, piliers de valeur).</p>
+              </div>
+            </div>
+
+            <div class="card card-accent-top card-lavender">
+              <div class="card-num" style="color: var(--lavender);">Agent 2</div>
+              <div class="card-title">Research Agent (Tool Use)</div>
+              <div class="card-body">
+                <p><strong>Mission :</strong> Capter les opportunités réelles sur le marché.</p>
+                <p><strong>Outil :</strong> API de recherche web autorisée pour auditer les tendances du secteur et concurrents.</p>
+                <p><strong>Sortie :</strong> <code>research_report</code> avec sources vérifiées et angles éditoriaux à fort potentiel.</p>
+              </div>
+            </div>
+
+            <div class="card card-accent-top card-mint">
+              <div class="card-num" style="color: var(--mint);">Agent 3</div>
+              <div class="card-title">Strategy (Planning Pattern)</div>
+              <div class="card-body">
+                <p><strong>Mission :</strong> Convertir la veille en planning d'action équilibré.</p>
+                <p><strong>Mémoire :</strong> Interroge <code>pgvector</code> pour intégrer les succès passés.</p>
+                <p><strong>Sortie :</strong> <code>content_plan</code> (calendrier de parution, formats retenus, ratio éducatif/promo/conversationnel).</p>
+              </div>
+            </div>
+          </div>
+
+          <div style="margin-top: 18px; padding: 12px 18px; background: var(--lavender-soft); border: 1px solid var(--lavender-border); border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: space-between;">
+            <div style="font-size: 12.5px; color: var(--lavender); font-weight: 600;">
+              ⚡ Résultat de la chaîne amont : Un brief structuré et contextualisé prêt pour la rédaction
+            </div>
+            <span class="pill pill-lavender">brand_profile + content_plan</span>
+          </div>
+        </div>
+
+        <div class="slide-footer">
+          <span>Agentic AI for Social Media Management</span>
+          <span>Slide 04 / 08</span>
+        </div>
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- SLIDE 5 : CRÉATION MULTIMODALE & VISUELS (EMNA)               -->
+      <!-- ============================================================== -->
+      <div class="slide" id="slide-5">
+        <div class="slide-header">
+          <div class="header-left">
+            <span class="pill pill-coral">05 · Création Multimodale</span>
+            <h2 class="slide-title">Génération de Texte, Visuels & Optimisation SEO</h2>
+            <p class="slide-subtitle">Rendu réaliste respectant les codes et formats d'Instagram & Facebook</p>
+          </div>
+          <div class="speaker-badge">Présenté par : Emna & Ranim</div>
+        </div>
+
+        <div class="slide-content">
+          <div class="grid-2" style="align-items: center;">
+            <!-- Explication des agents créatifs -->
+            <div style="display: flex; flex-direction: column; gap: 14px;">
+              <div class="card card-accent-top card-sky" style="padding: 14px;">
+                <div style="font-weight: 700; font-size: 13px;">Agent 4 : Content Generation (Ranim)</div>
+                <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
+                  Prompts few-shot contraints par Pydantic. Rédaction de hooks percutants, corps de texte et call-to-action (CTA). Variantes séparées Instagram vs Facebook.
+                </div>
+              </div>
+
+              <div class="card card-accent-top card-coral" style="padding: 14px;">
+                <div style="font-weight: 700; font-size: 13px;">Agent 5 : Visual Generation (Emna)</div>
+                <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
+                  Prompt crafting automatique basé sur les couleurs HEX et le style du <code>brand_profile</code>. Ratios adaptés : 1:1 (carré) et 4:5 (feed vertical).
+                </div>
+              </div>
+
+              <div class="card card-accent-top card-mint" style="padding: 14px;">
+                <div style="font-weight: 700; font-size: 13px;">Agent 6 : SEO & Optimization (Ranim)</div>
+                <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
+                  Sélection algorithmique de hashtags de niche et de volume. Vérification des limites de caractères et calibrage sémantique.
+                </div>
+              </div>
+            </div>
+
+            <!-- Mockup de post réaliste -->
+            <div>
+              <div class="mockup-post">
+                <div class="mockup-header">
+                  <div class="mockup-avatar">E</div>
+                  <div class="mockup-meta">
+                    <div class="mockup-user">éco_naturel_paris</div>
+                    <div class="mockup-location">Paris, France • Sponsorisé</div>
+                  </div>
+                </div>
+                <div class="mockup-image">
+                  <span style="font-size: 24px;">🌿</span>
+                  <span>Génération Visuelle 1:1</span>
+                  <span style="font-size: 10px; color: #6366F1;">Palette : #2D6A4F & #D8F3DC</span>
+                </div>
+                <div class="mockup-caption">
+                  Découvrez notre nouvelle formule 100% bio certifiée pour révéler l'éclat naturel de votre peau dès la première semaine ! ✨
+                  <div class="mockup-tags">#SoinsBio #BeauteNaturelle #SkincareRoutine #GreenCosmetics</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-footer">
+          <span>Agentic AI for Social Media Management</span>
+          <span>Slide 05 / 08</span>
+        </div>
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- SLIDE 6 : PATRON REFLECTION & QUALITÉ (EMNA)                   -->
+      <!-- ============================================================== -->
+      <div class="slide" id="slide-6">
+        <div class="slide-header">
+          <div class="header-left">
+            <span class="pill pill-amber">06 · Patron Agentique : Reflection</span>
+            <h2 class="slide-title">Agent 7 : Quality Control & Boucle de Révision</h2>
+            <p class="slide-subtitle">Évaluer, critiquer et ordonner des corrections avant toute intervention humaine</p>
+          </div>
+          <div class="speaker-badge">Responsable : Emna</div>
+        </div>
+
+        <div class="slide-content">
+          <div class="grid-2">
+            <!-- Grille d'évaluation -->
+            <div class="card">
+              <div class="card-title" style="display: flex; align-items: center; gap: 8px;">
+                <span>📋</span> Grille d'Audit Multicritère Automatisée
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px;">
+                <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--surface-subtle); border-radius: 6px; font-size: 12px;">
+                  <span>Conformité avec le Brand Profile</span>
+                  <strong style="color: var(--mint);">95 / 100</strong>
+                </div>
+                <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--surface-subtle); border-radius: 6px; font-size: 12px;">
+                  <span>Véracité factuelle (détection d'hallucinations)</span>
+                  <strong style="color: var(--mint);">Conforme</strong>
+                </div>
+                <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--surface-subtle); border-radius: 6px; font-size: 12px;">
+                  <span>Respect des politiques publicitaires Meta</span>
+                  <strong style="color: var(--mint);">Validé</strong>
+                </div>
+                <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--surface-subtle); border-radius: 6px; font-size: 12px;">
+                  <span>Cohérence visuel / message textuel</span>
+                  <strong style="color: var(--amber);">82 / 100</strong>
+                </div>
+              </div>
+            </div>
+
+            <!-- Boucle de rétroaction & garde-fous -->
+            <div class="card card-accent-top card-amber" style="background: #FFFDF9;">
+              <div class="card-num" style="color: var(--amber);">Feedback Loop</div>
+              <div class="card-title">Décision binaire : Accept vs Revise</div>
+              <div class="card-body" style="display: flex; flex-direction: column; gap: 10px;">
+                <p><strong>Si décision = "revise" :</strong> L'Agent Qualité produit des consignes de correction explicites renvoyées à l'Agent 4 (texte) ou l'Agent 5 (image).</p>
+                
+                <div style="background: white; border: 1px solid var(--amber-border); border-radius: 8px; padding: 12px; margin-top: 4px;">
+                  <div style="font-weight: 700; color: var(--amber); font-size: 12px; margin-bottom: 4px;">🛡️ Garde-fou anti-dérive (Sécurité de coût)</div>
+                  <div style="font-size: 11.5px; color: var(--text-muted);">
+                    La boucle de réécriture autonome est plafonnée à <strong>2 itérations maximum</strong>. Si le seuil n'est pas atteint, le cas est escaladé à l'humain avec les anomalies signalées.
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-footer">
+          <span>Agentic AI for Social Media Management</span>
+          <span>Slide 06 / 08</span>
+        </div>
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- SLIDE 7 : ORCHESTRATION & HUMAN-IN-THE-LOOP                    -->
+      <!-- ============================================================== -->
+      <div class="slide" id="slide-7">
+        <div class="slide-header">
+          <div class="header-left">
+            <span class="pill pill-mint">07 · Orchestration & Sécurité</span>
+            <h2 class="slide-title">Orchestrateur LangGraph & Human-in-the-Loop</h2>
+            <p class="slide-subtitle">Interruption native du graphe d'état et reprise sécurisée sur validation</p>
+          </div>
+          <div class="speaker-badge">Présenté par : Emna & Ranim</div>
+        </div>
+
+        <div class="slide-content">
+          <div class="grid-2" style="align-items: center;">
+            <!-- Description LangGraph -->
+            <div style="display: flex; flex-direction: column; gap: 14px;">
+              <div class="card">
+                <div style="font-weight: 700; font-size: 13px; color: var(--sky);">🧠 StateGraph avec persistance PostgreSQL</div>
+                <p style="font-size: 12px; color: var(--text-muted); margin-top: 6px; line-height: 1.5;">
+                  LangGraph gère l'ordonnancement séquentiel et les branches conditionnelles. Grâce au <strong>PostgresCheckpointer</strong>, l'état complet est sauvegardé lors de l'appel <code>interrupt()</code>.
+                </p>
+              </div>
+
+              <div class="card" style="border-left: 4px solid var(--coral); background: #FFFBFB;">
+                <div style="font-weight: 700; font-size: 13px; color: var(--coral);">🔒 Règle de sécurité incontournable</div>
+                <p style="font-size: 12px; color: var(--text-muted); margin-top: 6px; line-height: 1.5;">
+                  Toute modification apportée au post après validation invalide instantanément la signature d'approbation (<code>approved_version</code>). L'API refuse tout envoi vers Meta sans re-certification.
+                </p>
+              </div>
+            </div>
+
+            <!-- Interface HITL Mockup -->
+            <div>
+              <div class="hitl-panel">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                  <span style="font-size: 12px; font-weight: 700; color: var(--text-main);">Panneau d'approbation humaine</span>
+                  <span class="pill pill-amber" style="font-size: 9px;">En attente de décision</span>
+                </div>
+                
+                <div class="hitl-btn hitl-approve">
+                  <span>✓ Approuver la publication</span>
+                  <span style="font-size: 10px;">Vers Publishing Agent</span>
+                </div>
+                <div class="hitl-btn hitl-edit">
+                  <span>✏️ Éditer le texte ou visuel</span>
+                  <span style="font-size: 10px;">Re-validation requise</span>
+                </div>
+                <div class="hitl-btn hitl-revise">
+                  <span>🔄 Demander une révision</span>
+                  <span style="font-size: 10px;">Retour Agent 4/5</span>
+                </div>
+                <div class="hitl-btn hitl-reject">
+                  <span>✕ Rejeter définitivement</span>
+                  <span style="font-size: 10px;">Archivage sans envoi</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-footer">
+          <span>Agentic AI for Social Media Management</span>
+          <span>Slide 07 / 08</span>
+        </div>
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- SLIDE 8 : PUBLICATION, MESURE & APPRENTISSAGE (EMNA)          -->
+      <!-- ============================================================== -->
+      <div class="slide" id="slide-8">
+        <div class="slide-header">
+          <div class="header-left">
+            <span class="pill pill-mint">08 · Fermeture de la Boucle</span>
+            <h2 class="slide-title">Publication Meta, Analytics & Mémoire Vectorielle</h2>
+            <p class="slide-subtitle">Un système qui apprend de ses performances pour perfectionner les stratégies futures</p>
+          </div>
+          <div class="speaker-badge">Responsable : Emna</div>
+        </div>
+
+        <div class="slide-content">
+          <div class="grid-3" style="margin-bottom: 20px;">
+            <div class="card card-accent-top card-sky">
+              <div class="card-num" style="color: var(--sky);">Agent 8</div>
+              <div class="card-title">Publishing Agent</div>
+              <div class="card-body">
+                <p>Planification via <strong>Celery + Redis</strong>.</p>
+                <p>Appel sécurisé aux APIs officielles Meta (Instagram Graph API & Facebook Page API).</p>
+                <p>Suivi indépendant du succès par réseau social.</p>
+              </div>
+            </div>
+
+            <div class="card card-accent-top card-lavender">
+              <div class="card-num" style="color: var(--lavender);">Agent 9</div>
+              <div class="card-title">Analytics Agent</div>
+              <div class="card-body">
+                <p>Collecte asynchrone des métriques : portée, impressions, clics, commentaires et partages.</p>
+                <p>Rapports agrégés par post et campagne pour alimenter la prise de décision.</p>
+              </div>
+            </div>
+
+            <div class="card card-accent-top card-mint">
+              <div class="card-num" style="color: var(--mint);">Agent 10</div>
+              <div class="card-title">Learning (pgvector)</div>
+              <div class="card-body">
+                <p>Analyse des corrélations de succès (thèmes, formats, horaires).</p>
+                <p>Enregistrement d'embeddings dans <code>brand_memories</code>.</p>
+                <p><strong>Nourrit l'Agent 3</strong> lors des prochaines campagnes.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Récapitulatif des Patrons Agentiques -->
+          <div style="background: var(--surface-subtle); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px 20px; display: flex; align-items: center; justify-content: space-between;">
+            <div style="font-size: 12px; font-weight: 700; color: var(--text-main);">
+              🎯 6 Patrons Agentiques Déployés dans le Projet :
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <span class="pill pill-sky">Planning</span>
+              <span class="pill pill-lavender">Tool Use</span>
+              <span class="pill pill-amber">Reflection</span>
+              <span class="pill pill-coral">Multi-Agent</span>
+              <span class="pill pill-mint">HITL</span>
+              <span class="pill pill-sky">Memory (pgvector)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-footer">
+          <span>Agentic AI for Social Media Management — Soutenance 2026</span>
+          <span>Slide 08 / 08</span>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Barre de commandes et navigation -->
+  <div class="controls-bar">
+    <button class="nav-btn" id="prevBtn" title="Précédent (Flèche gauche)">‹</button>
+    <div class="slide-counter" id="slideCounter">01 / 08</div>
+    <button class="nav-btn" id="nextBtn" title="Suivant (Flèche droite ou Espace)">›</button>
+    <div class="timer-badge" id="timerBadge">⏱️ <span id="timerText">08:00</span></div>
+    <button class="fs-btn" id="fsBtn" title="Plein écran (Touche F)">⛶</button>
+  </div>
+
+  <script>
+    const slides = document.querySelectorAll('.slide');
+    const prevBtn = document.getElementById('prevBtn');
+    const nextBtn = document.getElementById('nextBtn');
+    const slideCounter = document.getElementById('slideCounter');
+    const progressBar = document.getElementById('progressBar');
+    const fsBtn = document.getElementById('fsBtn');
+    const timerText = document.getElementById('timerText');
+
+    let currentSlide = 0;
+    const totalSlides = slides.length;
+
+    function updateSlide(index) {
+      slides.forEach((s, i) => {
+        s.classList.remove('active', 'prev');
+        if (i === index) {
+          s.classList.add('active');
+        } else if (i < index) {
+          s.classList.add('prev');
+        }
+      });
+      slideCounter.textContent = `${String(index + 1).padStart(2, '0')} / ${String(totalSlides).padStart(2, '0')}`;
+      progressBar.style.width = `${((index + 1) / totalSlides) * 100}%`;
+    }
+
+    function nextSlide() {
+      if (currentSlide < totalSlides - 1) {
+        currentSlide++;
+        updateSlide(currentSlide);
+      }
+    }
+
+    function prevSlide() {
+      if (currentSlide > 0) {
+        currentSlide--;
+        updateSlide(currentSlide);
+      }
+    }
+
+    prevBtn.addEventListener('click', prevSlide);
+    nextBtn.addEventListener('click', nextSlide);
+
+    // Navigation clavier
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
+        e.preventDefault();
+        nextSlide();
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        prevSlide();
+      } else if (e.key === 'f' || e.key === 'F') {
+        toggleFullScreen();
+      }
+    });
+
+    // Plein écran
+    function toggleFullScreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        if (document.exitFullscreen) {
+          document.exitFullscreen();
+        }
+      }
+    }
+    fsBtn.addEventListener('click', toggleFullScreen);
+
+    // Chronomètre 8 minutes dégressif pour l'oral
+    let timeLeft = 8 * 60;
+    let timerRunning = false;
+
+    function formatTime(sec) {
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function startTimer() {
+      if (timerRunning) return;
+      timerRunning = true;
+      const interval = setInterval(() => {
+        if (timeLeft > 0) {
+          timeLeft--;
+          timerText.textContent = formatTime(timeLeft);
+          if (timeLeft <= 60) {
+            timerText.parentElement.style.background = '#FFE4E6';
+            timerText.parentElement.style.color = '#E11D48';
+          }
+        } else {
+          clearInterval(interval);
+          timerText.textContent = "00:00 - Fin !";
+        }
+      }, 1000);
+    }
+
+    // Démarre le chrono dès la première interaction
+    document.addEventListener('keydown', startTimer, { once: true });
+    document.addEventListener('click', startTimer, { once: true });
+  </script>
+</body>
+</html>

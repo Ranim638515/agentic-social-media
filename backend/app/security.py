@@ -1,7 +1,10 @@
+import base64
+import hashlib
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
 import jwt
+from cryptography.fernet import Fernet, InvalidToken
 
 from app.config import settings
 
@@ -26,3 +29,26 @@ def create_access_token(user_id, tenant_id, role: str) -> str:
 
 def decode_token(token: str) -> dict:
     return jwt.decode(token, settings.secret_key, algorithms=[settings.jwt_algorithm])
+
+
+def _fernet() -> Fernet:
+    """Derive une cle Fernet 32 octets deterministe a partir de SECRET_KEY."""
+    digest = hashlib.sha256(settings.secret_key.encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_token(plain_token: str) -> str:
+    """Chiffre un jeton OAuth avant stockage en base (jamais en clair)."""
+    if not plain_token:
+        return ""
+    return _fernet().encrypt(plain_token.encode("utf-8")).decode("utf-8")
+
+
+def decrypt_token(encrypted_token: str) -> str:
+    """Dechiffre un jeton OAuth stocke en base pour un appel serveur Meta."""
+    if not encrypted_token:
+        return ""
+    try:
+        return _fernet().decrypt(encrypted_token.encode("utf-8")).decode("utf-8")
+    except InvalidToken as exc:
+        raise ValueError("Token OAuth chiffre invalide ou cle secrete modifiee") from exc

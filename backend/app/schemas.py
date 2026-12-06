@@ -82,3 +82,91 @@ class PostDraft(BaseModel):
     visual_prompt_hint: str = ""
     language: str = "fr"
     seo_notes: list[str] = Field(default_factory=list)
+
+
+class VisualAsset(BaseModel):
+    platform: Literal["instagram", "facebook"] = "instagram"
+    format: str = "image"
+    aspect_ratio: str = "1:1"
+    width: int = 1080
+    height: int = 1080
+    prompt_used: str = ""
+    file_path: str = ""
+    image_url: str = ""
+    colors_used: list[str] = Field(default_factory=list)
+    provider: str = "local"
+    status: Literal["ready", "failed"] = "ready"
+    error: str = ""
+
+
+class QualityIssue(BaseModel):
+    category: str
+    severity: Literal["low", "medium", "high"] = "medium"
+    message: str
+    target: Literal["content", "visual"] = "content"
+
+
+class QualityReport(BaseModel):
+    score: int = Field(ge=0, le=100)
+    brand_alignment: int = Field(default=80, ge=0, le=100)
+    factual_accuracy: bool = True
+    meta_compliance: bool = True
+    visual_coherence: int = Field(default=80, ge=0, le=100)
+    issues: list[QualityIssue] = Field(default_factory=list)
+    revision_instructions: str = ""
+    revision_target: Literal["none", "content", "visual", "both"] = "none"
+    decision: Literal["accept", "revise"] = "accept"
+
+
+class PlatformPublicationResult(BaseModel):
+    platform: Literal["instagram", "facebook"]
+    status: Literal["published", "scheduled", "failed", "skipped"]
+    external_post_id: str = ""
+    published_at: str = ""
+    error: str = ""
+
+
+class PublicationResults(BaseModel):
+    post_id: str = ""
+    approved_version: int = 1
+    results: list[PlatformPublicationResult] = Field(default_factory=list)
+
+
+class PlatformMetrics(BaseModel):
+    platform: Literal["instagram", "facebook"]
+    external_post_id: str = ""
+    reach: int = 0
+    impressions: int = 0
+    likes: int = 0
+    comments: int = 0
+    shares: int = 0
+    saves: int = 0
+    clicks: int = 0
+    engagement_rate: float = 0.0
+    unavailable_metrics: list[str] = Field(default_factory=list)
+
+
+class AnalyticsReport(BaseModel):
+    campaign_id: str = ""
+    post_id: str = ""
+    platforms: list[PlatformMetrics] = Field(default_factory=list)
+    total_reach: int = 0
+    total_impressions: int = 0
+    total_engagement: int = 0
+    average_engagement_rate: float = 0.0
+    summary: str = ""
+
+
+class LearningRecommendation(BaseModel):
+    category: str
+    insight: str
+    recommendation: str
+    confidence: float = Field(default=0.8, ge=0.0, le=1.0)
+    applicable_platforms: list[str] = Field(default_factory=list)
+
+
+class LearningReport(BaseModel):
+    top_performing_formats: list[str] = Field(default_factory=list)
+    top_performing_pillars: list[str] = Field(default_factory=list)
+    recommendations: list[LearningRecommendation] = Field(default_factory=list)
+    memory_summary: str = ""
