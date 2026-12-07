@@ -57,8 +57,21 @@ class PublishPostIn(BaseModel):
     execute_now: bool = True
 
 
+def _word_cut(text: str, limit: int) -> str:
+    clean = " ".join((text or "").strip().split())
+    if len(clean) <= limit:
+        return clean
+    return clean[: limit + 1].rsplit(" ", 1)[0].rstrip(" ,;:-—–") or clean[:limit]
+
+
 @contextmanager
-def _demo_llm_context(campaign_goal: str, business_description: str, platform: str, post_format: str = "image"):
+def _demo_llm_context(
+    campaign_goal: str,
+    business_description: str,
+    platform: str,
+    post_format: str = "image",
+    brand_name_hint: str = "",
+):
     """Simulateur LLM contextuel adapte dynamiquement a l'entreprise et l'objectif fournis."""
     import re
 
@@ -67,8 +80,14 @@ def _demo_llm_context(campaign_goal: str, business_description: str, platform: s
     fmt = post_format or ("carrousel" if platform == "instagram" else "image")
 
     hex_colors = re.findall(r"#[0-9A-Fa-f]{6}", desc) or ["#2D6A4F", "#D8F3DC"]
-    first_words = desc.split(" est ")[0].split(",")[0].strip()
-    inferred_brand = first_words[:36] if 2 <= len(first_words) <= 40 else "Ma Marque"
+    split_match = re.split(r"\s+(?:est|fabrique|propose|vend|offre|cree|developpe)\b|[,.—–-]", desc, maxsplit=1, flags=re.IGNORECASE)
+    first_words = (split_match[0] if split_match else "").strip()
+    inferred_brand = (
+        brand_name_hint.strip()
+        if brand_name_hint and brand_name_hint.strip().lower() not in {"ma marque", "brand"}
+        else (first_words[:32] if 2 <= len(first_words) <= 36 else "Atelier Naturel")
+    )
+    headline = _word_cut(goal, 40)
     scene_hint = f"{desc[:140]} — {goal[:90]}"
 
     def fake_complete(system: str, user: str) -> str:
@@ -139,10 +158,10 @@ def _demo_llm_context(campaign_goal: str, business_description: str, platform: s
             return json.dumps({
                 "platform": platform if platform in {"instagram", "facebook"} else "instagram",
                 "format": fmt,
-                "title": goal[:52],
-                "hook": f"Pret(e) a decouvrir la nouveaute {inferred_brand} ?",
-                "caption": f"{desc[:150]}\n\nFocus campagne : {goal}.",
-                "cta": "Enregistrez ce post et dites-nous ce que vous en pensez en commentaire !",
+                "title": headline,
+                "hook": f"Decouvrez l'essentiel signe {inferred_brand}",
+                "caption": f"{desc[:160]}\n\nFocus campagne : {goal}.",
+                "cta": "Decouvrir maintenant",
                 "hashtags": [f"#{re.sub(r'[^a-zA-Z0-9]', '', inferred_brand) or 'Marque'}", "#Nouveaute", "#Tendance"],
                 "keywords": [inferred_brand.lower(), "nouveaute"],
                 "visual_prompt_hint": scene_hint,
@@ -154,15 +173,34 @@ def _demo_llm_context(campaign_goal: str, business_description: str, platform: s
             return json.dumps({
                 "platform": platform if platform in {"instagram", "facebook"} else "instagram",
                 "format": fmt,
-                "title": goal[:55],
-                "hook": f"Pret(e) a decouvrir la nouveaute {inferred_brand} ?",
-                "caption": f"{desc[:150]}\n\nObjectif : {goal}.",
-                "cta": "Enregistrez ce post et cliquez sur le lien en bio !",
+                "title": headline,
+                "hook": f"L'alliance parfaite entre style et qualite {inferred_brand}",
+                "caption": f"{desc[:160]}\n\nObjectif : {goal}.",
+                "cta": "Enregistrer & decouvrir",
                 "hashtags": [clean_tag, "#Nouveaute", "#Qualite", "#Inspiration"],
                 "keywords": [inferred_brand.lower(), "nouveaute", "inspiration"],
                 "visual_prompt_hint": scene_hint,
                 "language": "fr",
                 "seo_notes": ["Mots-cles adaptes a la marque", "CTA optimise pour la plateforme"],
+            })
+        if "creative director" in s_low or "visualpromptspec" in s_low:
+            ctx_low = f"{desc} {goal}".lower()
+            if any(w in ctx_low for w in ("serum", "cosmet", "bio", "peau", "beaute", "botani", "creme", "soin")):
+                hero_p = "Editorial commercial product photography of a frosted green glass botanical skincare serum bottle resting on warm travertine stone beside fresh green eucalyptus leaves, golden hour window sunlight casting crisp shadows, shallow depth of field 50mm f/1.8, luxury skincare campaign, no cartoon, no anime, no text, no watermark"
+                s1_p = hero_p
+                s2_p = "Macro close-up editorial shot of golden botanical serum drops glistening on natural stone texture with warm morning sunlight and soft green foliage bokeh, luxury beauty photography, no text, no watermark"
+            elif any(w in ctx_low for w in ("gym", "sport", "fitness", "muscul", "entrain", "coach")):
+                hero_p = "Dramatic editorial fitness studio photography inside a sleek dark architectural gym, warm amber rim lighting over matte black dumbbells and athletic equipment, shallow depth of field 50mm f/1.8, cinematic magazine aesthetic, no cartoon, no anime, no text, no watermark"
+                s1_p = hero_p
+                s2_p = "Close-up athletic lifestyle shot of textured kettlebells and chalked hands in moody sunlit gym atmosphere, high-contrast commercial sports photography, no text, no watermark"
+            else:
+                hero_p = f"Luxury editorial commercial photography showcasing {inferred_brand}, refined natural materials, travertine and linen styling, warm golden hour studio lighting, shallow depth of field 50mm f/1.8, clean Vogue magazine composition, no cartoon, no anime, no text, no watermark"
+                s1_p = hero_p
+                s2_p = f"Close-up artisan studio product detail for {inferred_brand}, warm natural sunlight, tactile textures and soft bokeh background, commercial photography, no text, no watermark"
+            return json.dumps({
+                "image_prompt": hero_p,
+                "video_scene_1_prompt": s1_p,
+                "video_scene_2_prompt": s2_p,
             })
         if "'quality control'" in s_low:
             return json.dumps({
@@ -263,16 +301,27 @@ def run_campaign_workflow(
         not settings.llm_api_key and settings.llm_provider.lower() != "ollama"
     )
 
-    if use_demo:
-        with _demo_llm_context(
-            campaign.goal or campaign.name,
-            initial_state["business_description"],
-            body.platform,
-            body.post_format,
-        ):
+    try:
+        if use_demo:
+            saved_brand = (
+                (profile_row.data or {}).get("brand_name", "")
+                if profile_row and profile_row.data
+                else ""
+            )
+            with _demo_llm_context(
+                campaign.goal or campaign.name,
+                initial_state["business_description"],
+                body.platform,
+                body.post_format,
+                brand_name_hint=saved_brand,
+            ):
+                res = start_workflow(thread_id=thread_id, initial_state=initial_state)
+        else:
             res = start_workflow(thread_id=thread_id, initial_state=initial_state)
-    else:
-        res = start_workflow(thread_id=thread_id, initial_state=initial_state)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Erreur workflow IA : {exc}")
 
     st = res["state"]
     if not profile_row and st.get("brand_profile"):

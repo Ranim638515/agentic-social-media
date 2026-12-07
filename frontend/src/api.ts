@@ -1,157 +1,214 @@
 import type {
-  AgentRun,
   AnalyticsSummary,
   BrandProfile,
   Campaign,
-  Post,
+  ConfigStatus,
+  PostRecord,
+  PublishWorkflowResponse,
+  RunWorkflowResponse,
   SocialAccount,
   User,
 } from "./types";
 
-export const API_BASE =
-  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_URL ||
-  "http://localhost:8001";
+export const API_BASE = import.meta.env.VITE_API_URL || "/api";
+const TOKEN_KEY = "social_ai_token";
 
-function getToken(): string {
-  return localStorage.getItem("token") || "";
+export function getStoredToken(): string {
+  return localStorage.getItem(TOKEN_KEY) || "";
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers: Record<string, string> = {
-    ...(init.headers as Record<string, string> | undefined),
-  };
-  const token = getToken();
+export function setStoredToken(token: string): void {
   if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
+    localStorage.setItem(TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
   }
-  if (!(init.body instanceof FormData) && !(init.body instanceof URLSearchParams) && !headers["Content-Type"]) {
-    headers["Content-Type"] = "application/json";
+}
+
+export function resolveMediaUrl(rawPath?: string): string {
+  if (!rawPath) return "";
+  if (rawPath.startsWith("http://") || rawPath.startsWith("https://")) return rawPath;
+  const clean = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+  if (clean.startsWith("/media/")) {
+    return API_BASE.startsWith("http") ? `${API_BASE}${clean}` : clean;
+  }
+  return `${API_BASE}${clean}`;
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getStoredToken();
+  const headers = new Headers(options.headers || {});
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  if (options.body && !(options.body instanceof URLSearchParams) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   if (!res.ok) {
-    const errText = await res.text();
-    let msg = errText;
-    try {
-      const parsed = JSON.parse(errText);
-      msg = parsed.detail || errText;
-    } catch {
-      // ignore
+    let message = `Erreur HTTP ${res.status}`;
+    const rawText = await res.text();
+    if (rawText) {
+      try {
+        const err = JSON.parse(rawText);
+        if (typeof err?.detail === "string") {
+          message = err.detail;
+        } else if (Array.isArray(err?.detail) && err.detail[0]?.msg) {
+          message = err.detail[0].msg;
+        } else {
+          message = rawText;
+        }
+      } catch {
+        message = rawText.slice(0, 300);
+      }
     }
-    throw new Error(msg || `Erreur HTTP ${res.status}`);
+    throw new Error(message);
   }
-  if (res.status === 204) {
-    return undefined as T;
-  }
+  if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
 
-export const api = {
-  register: (payload: { company_name: string; full_name: string; email: string; password: string }) =>
-    request<{ access_token: string }>("/auth/register", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+export async function registerUser(payload: {
+  company_name: string;
+  full_name: string;
+  email: string;
+  password: string;
+}): Promise<string> {
+  const data = await request<{ access_token: string }>("/auth/register", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  setStoredToken(data.access_token);
+  return data.access_token;
+}
 
-  login: (email: string, password: string) => {
-    const form = new URLSearchParams();
-    form.set("username", email);
-    form.set("password", password);
-    return request<{ access_token: string }>("/auth/login", {
-      method: "POST",
-      body: form,
-    });
-  },
+export async function loginUser(email: string, password: string): Promise<string> {
+  const body = new URLSearchParams({ username: email, password });
+  const data = await request<{ access_token: string }>("/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+  });
+  setStoredToken(data.access_token);
+  return data.access_token;
+}
 
-  me: () => request<User>("/auth/me"),
+export function fetchMe(): Promise<User> {
+  return request<User>("/auth/me");
+}
 
-  listCampaigns: () => request<Campaign[]>("/campaigns"),
-  createCampaign: (name: string, goal: string) =>
-    request<Campaign>("/campaigns", {
-      method: "POST",
-      body: JSON.stringify({ name, goal }),
-    }),
+export function fetchCampaigns(): Promise<Campaign[]> {
+  return request<Campaign[]>("/campaigns");
+}
 
-  runCampaign: (
-    campaignId: string,
-    payload: {
-      business_description: string;
-      platform: string;
-      post_format: string;
-      image_provider: string;
-      demo_mode: boolean;
-    }
-  ) =>
-    request<{
-      thread_id: string;
-      interrupted: boolean;
-      post: Post;
-      content_plan: Record<string, unknown>;
-    }>(`/workflows/campaigns/${campaignId}/run`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+export function createCampaign(name: string, goal: string): Promise<Campaign> {
+  return request<Campaign>("/campaigns", {
+    method: "POST",
+    body: JSON.stringify({ name, goal }),
+  });
+}
 
-  listCampaignRuns: (campaignId: string) =>
-    request<AgentRun[]>(`/workflows/campaigns/${campaignId}/runs`),
+export function fetchPosts(): Promise<PostRecord[]> {
+  return request<PostRecord[]>("/posts");
+}
 
-  listPosts: () => request<Post[]>("/posts"),
+export async function fetchBrandProfile(): Promise<BrandProfile | null> {
+  try {
+    const res = await request<{ data?: BrandProfile; sector?: string; audience?: string; tone?: string }>(
+      "/brands/profile"
+    );
+    return {
+      ...(res.data || {}),
+      sector: res.data?.sector || res.sector,
+      audience: res.data?.audience || res.audience,
+      tone: res.data?.tone || res.tone,
+    };
+  } catch {
+    return null;
+  }
+}
 
-  editPost: (
-    postId: string,
-    payload: { title?: string; caption?: string; cta?: string; hashtags?: string[] }
-  ) =>
-    request<Post>(`/posts/${postId}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    }),
+export function fetchConfigStatus(): Promise<ConfigStatus> {
+  return request<ConfigStatus>("/workflows/config-status");
+}
 
-  decidePost: (
-    postId: string,
-    payload: {
-      decision: "approve" | "edit" | "revision" | "reject";
-      comment?: string;
-      target?: "content" | "visual" | "both";
-    }
-  ) =>
-    request<Post>(`/approvals/posts/${postId}/decide`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+export function fetchAnalyticsSummary(): Promise<AnalyticsSummary> {
+  return request<AnalyticsSummary>("/workflows/analytics/summary");
+}
 
-  publishPost: (postId: string) =>
-    request<{
-      publication_results: { results: Array<{ platform: string; status: string; external_post_id: string }> };
-      analytics_report: { total_reach: number; average_engagement_rate: number; summary: string };
-      post: Post;
-    }>(`/workflows/posts/${postId}/publish`, {
-      method: "POST",
-      body: JSON.stringify({ execute_now: true }),
-    }),
-
-  getBrandProfile: () => request<BrandProfile>("/brands/profile"),
-  analyzeBrand: (business_description: string, campaign_goal: string) =>
-    request<BrandProfile>("/brands/profile/analyze", {
-      method: "POST",
-      body: JSON.stringify({ business_description, campaign_goal }),
-    }),
-
-  listSocialAccounts: () => request<SocialAccount[]>("/social-accounts"),
-  connectSocialAccount: (payload: {
+export function runCampaignWorkflow(
+  campaignId: string,
+  payload: {
+    business_description: string;
     platform: "instagram" | "facebook";
-    account_name: string;
-    external_id: string;
-    access_token: string;
-  }) =>
-    request<SocialAccount>("/social-accounts", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    post_format: "image" | "carrousel" | "reel" | "video" | "story";
+    image_provider: string;
+    posts_per_week: number;
+    weeks: number;
+    demo_mode: boolean;
+  }
+): Promise<RunWorkflowResponse> {
+  return request<RunWorkflowResponse>(`/workflows/campaigns/${campaignId}/run`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
 
-  getAnalyticsSummary: () => request<AnalyticsSummary>("/workflows/analytics/summary"),
+export function editPost(
+  postId: string,
+  payload: {
+    title?: string;
+    caption?: string;
+    cta?: string;
+    hashtags?: string[];
+  }
+): Promise<PostRecord> {
+  return request<PostRecord>(`/posts/${postId}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
 
-  getConfigStatus: () =>
-    request<{ llm_configured: boolean; llm_provider: string; image_provider: string }>(
-      "/workflows/config-status"
-    ),
-};
+export function submitDecision(
+  postId: string,
+  payload: {
+    decision: "approve" | "revision" | "reject";
+    comment: string;
+    target?: "content" | "visual" | "both";
+  }
+): Promise<PostRecord> {
+  return request<PostRecord>(`/approvals/posts/${postId}/decide`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function publishPost(postId: string, targetPlatforms?: string[]): Promise<PublishWorkflowResponse> {
+  return request<PublishWorkflowResponse>(`/workflows/posts/${postId}/publish`, {
+    method: "POST",
+    body: JSON.stringify({ target_platforms: targetPlatforms, execute_now: true }),
+  });
+}
+
+export function fetchSocialAccounts(): Promise<SocialAccount[]> {
+  return request<SocialAccount[]>("/social-accounts");
+}
+
+export function connectSocialAccount(payload: {
+  platform: "instagram" | "facebook";
+  account_name: string;
+  external_id: string;
+  access_token: string;
+}): Promise<SocialAccount> {
+  return request<SocialAccount>("/social-accounts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteSocialAccount(accountId: string): Promise<void> {
+  return request<void>(`/social-accounts/${accountId}`, {
+    method: "DELETE",
+  });
+}

@@ -1,744 +1,625 @@
-import { useEffect, useState } from "react";
-import { API_BASE, api } from "./api";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  BarChart3,
+  CalendarDays,
+  CheckSquare,
+  Link2,
+  LogOut,
+  Play,
+  Plus,
+  Rocket,
+  Sparkles,
+} from "lucide-react";
+import {
+  connectSocialAccount,
+  createCampaign,
+  deleteSocialAccount,
+  editPost,
+  fetchAnalyticsSummary,
+  fetchBrandProfile,
+  fetchCampaigns,
+  fetchConfigStatus,
+  fetchMe,
+  fetchPosts,
+  fetchSocialAccounts,
+  getStoredToken,
+  publishPost,
+  runCampaignWorkflow,
+  setStoredToken,
+  submitDecision,
+} from "./api";
+import { AnalyticsPanel } from "./components/AnalyticsPanel";
+import { AuthScreen } from "./components/AuthScreen";
+import { CalendarPanel } from "./components/CalendarPanel";
+import { PipelineBanner } from "./components/PipelineBanner";
+import { SocialAccountsPanel } from "./components/SocialAccountsPanel";
+import { ValidationPanel } from "./components/ValidationPanel";
 import type {
-  AgentRun,
+  AnalyticsReport,
   AnalyticsSummary,
   BrandProfile,
   Campaign,
-  Post,
+  ContentPlan,
+  LearningRecommendations,
+  PostDraft,
+  PostRecord,
+  PublicationResults,
+  QualityReport,
   SocialAccount,
   User,
+  VisualAsset,
 } from "./types";
 
-type Tab = "campaigns" | "hitl" | "brand" | "analytics";
+type NavTab = "campaigns" | "validation" | "calendar" | "analytics" | "social";
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
-  const [tab, setTab] = useState<Tab>("campaigns");
-  const [authMode, setAuthMode] = useState<"login" | "register">("login");
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [initializing, setInitializing] = useState(true);
+  const [activeTab, setActiveTab] = useState<NavTab>("campaigns");
 
-  // Auth form
-  const [companyName, setCompanyName] = useState("Atelier Naturel");
-  const [fullName, setFullName] = useState("Emna");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-
-  // Data state
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
-  const [posts, setPosts] = useState<Post[]>([]);
-  const [selectedPostId, setSelectedPostId] = useState<string>("");
-  const [runs, setRuns] = useState<AgentRun[]>([]);
-  const [brand, setBrand] = useState<BrandProfile | null>(null);
-  const [accounts, setAccounts] = useState<SocialAccount[]>([]);
-  const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
+  const [selectedCampaignId, setSelectedCampaignId] = useState("");
+  const [newName, setNewName] = useState("Lancement Gamme Ete");
+  const [newGoal, setNewGoal] = useState("Promouvoir notre serum bio eclat et engager l'audience");
 
-  // Campaign launch form
-  const [campName, setCampName] = useState("Lancement Gamme Ete");
-  const [campGoal, setCampGoal] = useState("Promouvoir notre serum bio eclat et engager l'audience");
-  const [bizDesc, setBizDesc] = useState(
+  const [businessDesc, setBusinessDesc] = useState(
     "Atelier Naturel fabrique des cosmetiques bio a base d'actifs botaniques pour les 25-45 ans."
   );
   const [platform, setPlatform] = useState<"instagram" | "facebook">("instagram");
   const [postFormat, setPostFormat] = useState<"image" | "carrousel" | "reel" | "video" | "story">("image");
-  const [imageProvider, setImageProvider] = useState<
-    "local" | "pollinations" | "together" | "fal" | "openai" | "gemini"
-  >("pollinations");
+  const [imageProvider, setImageProvider] = useState("pollinations");
   const [demoMode, setDemoMode] = useState(true);
-  const [llmProviderLabel, setLlmProviderLabel] = useState("demo");
+  const [llmLabel, setLlmLabel] = useState("demo");
 
-  // HITL edit & comment
-  const [editingPost, setEditingPost] = useState(false);
-  const [editTitle, setEditTitle] = useState("");
-  const [editCaption, setEditCaption] = useState("");
-  const [editCta, setEditCta] = useState("");
-  const [hitlComment, setHitlComment] = useState("");
+  const [postsPerWeek, setPostsPerWeek] = useState(3);
+  const [weeks, setWeeks] = useState(1);
 
-  // Social account connect form
-  const [accPlatform, setAccPlatform] = useState<"instagram" | "facebook">("instagram");
-  const [accName, setAccName] = useState("@atelier_naturel");
-  const [accExternalId, setAccExternalId] = useState("ig_test_001");
-  const [accToken, setAccToken] = useState("test_meta_oauth_token");
+  const [brandProfile, setBrandProfile] = useState<BrandProfile>({});
+  const [contentPlan, setContentPlan] = useState<ContentPlan | null>(null);
+  const [posts, setPosts] = useState<PostRecord[]>([]);
+  const [currentPost, setCurrentPost] = useState<PostRecord | null>(null);
+  const [currentDraft, setCurrentDraft] = useState<PostDraft | null>(null);
+  const [visualAsset, setVisualAsset] = useState<VisualAsset | null>(null);
+  const [qualityReport, setQualityReport] = useState<QualityReport | null>(null);
+  const [publication, setPublication] = useState<PublicationResults | null>(null);
+  const [analytics, setAnalytics] = useState<AnalyticsReport | null>(null);
+  const [recommendations, setRecommendations] = useState<LearningRecommendations | null>(null);
+  const [analyticsSummary, setAnalyticsSummary] = useState<AnalyticsSummary | null>(null);
+  const [socialAccounts, setSocialAccounts] = useState<SocialAccount[]>([]);
 
-  const selectedPost = posts.find((p) => p.id === selectedPostId) || posts[0] || null;
+  const [stage, setStage] = useState<
+    "idle" | "running_pre" | "awaiting_human" | "running_post" | "completed" | "rejected"
+  >("idle");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
-  async function refreshAll() {
-    try {
-      const [cList, pList, accList, aSum, cfg] = await Promise.all([
-        api.listCampaigns(),
-        api.listPosts(),
-        api.listSocialAccounts(),
-        api.getAnalyticsSummary(),
-        api.getConfigStatus(),
-      ]);
-      setCampaigns(cList);
-      setPosts(pList);
-      setAccounts(accList);
-      setAnalytics(aSum);
-      setLlmProviderLabel(cfg.llm_provider);
-      setDemoMode(!cfg.llm_configured);
-      if (["local", "pollinations", "together", "fal", "openai", "gemini"].includes(cfg.image_provider)) {
-        setImageProvider(cfg.image_provider as "local" | "pollinations" | "together" | "fal" | "openai" | "gemini");
-      }
-      if (pList.length > 0 && !selectedPostId) {
-        setSelectedPostId(pList[0].id);
-      }
-      try {
-        const bp = await api.getBrandProfile();
-        setBrand(bp);
-      } catch {
-        setBrand(null);
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Erreur de chargement");
+  const loadWorkspace = useCallback(async () => {
+    const me = await fetchMe();
+    setUser(me);
+    const [campList, postList, accounts, brand, summary, cfg] = await Promise.all([
+      fetchCampaigns(),
+      fetchPosts(),
+      fetchSocialAccounts(),
+      fetchBrandProfile(),
+      fetchAnalyticsSummary(),
+      fetchConfigStatus(),
+    ]);
+    setCampaigns(campList);
+    setPosts(postList);
+    setSocialAccounts(accounts);
+    if (brand) setBrandProfile(brand);
+    setAnalyticsSummary(summary);
+    setLlmLabel(cfg.llm_provider);
+    setDemoMode(!cfg.llm_configured);
+    if (cfg.image_provider) setImageProvider(cfg.image_provider);
+    if (campList.length > 0) {
+      setSelectedCampaignId((prev) => prev || campList[0].id);
     }
-  }
-
-  useEffect(() => {
-    const tok = localStorage.getItem("token");
-    if (!tok) return;
-    api
-      .me()
-      .then((u) => {
-        setUser(u);
-        refreshAll();
-      })
-      .catch(() => localStorage.removeItem("token"));
+    if (postList.length > 0) {
+      setCurrentPost((prev) => prev || postList[0]);
+    }
   }, []);
 
-  async function handleAuth(e: React.FormEvent) {
-    e.preventDefault();
-    setError("");
-    setBusy(true);
-    try {
-      const res =
-        authMode === "register"
-          ? await api.register({ company_name: companyName, full_name: fullName, email, password })
-          : await api.login(email, password);
-      localStorage.setItem("token", res.access_token);
-      const u = await api.me();
-      setUser(u);
-      await refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erreur d'authentification");
-    } finally {
-      setBusy(false);
+  useEffect(() => {
+    const token = getStoredToken();
+    if (!token) {
+      setInitializing(false);
+      return;
     }
-  }
+    loadWorkspace()
+      .catch(() => {
+        setStoredToken("");
+        setUser(null);
+      })
+      .finally(() => setInitializing(false));
+  }, [loadWorkspace]);
 
   function logout() {
-    localStorage.removeItem("token");
+    setStoredToken("");
     setUser(null);
-    setPosts([]);
     setCampaigns([]);
+    setCurrentPost(null);
+    setCurrentDraft(null);
+    setVisualAsset(null);
+    setStage("idle");
   }
 
-  async function handleCreateAndRunCampaign(e: React.FormEvent) {
+  async function handleCreateCampaign(e: FormEvent) {
     e.preventDefault();
     setError("");
     setNotice("");
     setBusy(true);
     try {
-      const c = await api.createCampaign(campName, campGoal);
-      const res = await api.runCampaign(c.id, {
-        business_description: bizDesc,
+      const created = await createCampaign(newName.trim(), newGoal.trim());
+      setCampaigns((prev) => [created, ...prev]);
+      setSelectedCampaignId(created.id);
+      setNotice(`Campagne '${created.name}' creee.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de creer la campagne");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRunWorkflow(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedCampaignId) {
+      setError("Creez ou selectionnez d'abord une campagne.");
+      return;
+    }
+    setError("");
+    setNotice("");
+    setBusy(true);
+    setStage("running_pre");
+    try {
+      const res = await runCampaignWorkflow(selectedCampaignId, {
+        business_description: businessDesc,
         platform,
         post_format: postFormat,
         image_provider: imageProvider,
+        posts_per_week: Number(postsPerWeek) || 3,
+        weeks: Number(weeks) || 1,
         demo_mode: demoMode,
       });
-      const rList = await api.listCampaignRuns(c.id);
-      setRuns(rList);
-      await refreshAll();
-      setSelectedPostId(res.post.id);
-      setNotice("Workflow execute jusqu'a la validation humaine (HITL) !");
-      setTab("hitl");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Echec de lancement du workflow");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleDecision(decision: "approve" | "edit" | "revision" | "reject") {
-    if (!selectedPost) return;
-    setError("");
-    setNotice("");
-    setBusy(true);
-    try {
-      if (decision === "edit") {
-        await api.editPost(selectedPost.id, {
-          title: editTitle,
-          caption: editCaption,
-          cta: editCta,
-        });
-        setEditingPost(false);
-        setNotice("Post modifie (nouvelle version creee) : re-approbation requise !");
-      } else {
-        await api.decidePost(selectedPost.id, {
-          decision,
-          comment: hitlComment,
-          target: "content",
-        });
-        setHitlComment("");
-        setNotice(`Decision '${decision}' enregistree.`);
-      }
-      await refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erreur decision HITL");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handlePublish() {
-    if (!selectedPost) return;
-    setError("");
-    setNotice("");
-    setBusy(true);
-    try {
-      const res = await api.publishPost(selectedPost.id);
-      await refreshAll();
-      setNotice(
-        `Publication terminee ! Reach estime : ${res.analytics_report.total_reach}, Engagement : ${res.analytics_report.average_engagement_rate}%`
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Publication bloquee");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleConnectAccount(e: React.FormEvent) {
-    e.preventDefault();
-    setError("");
-    setBusy(true);
-    try {
-      await api.connectSocialAccount({
-        platform: accPlatform,
-        account_name: accName,
-        external_id: accExternalId,
-        access_token: accToken,
+      setCurrentPost(res.post);
+      setCurrentDraft({
+        platform: res.post.platform,
+        format: res.post.format,
+        title: res.post.title,
+        caption: res.post.caption,
+        cta: res.post.cta,
+        hashtags: res.post.hashtags,
       });
-      await refreshAll();
-      setNotice("Compte Meta connecte (token chiffre en base).");
+      setVisualAsset(res.visual_asset);
+      setQualityReport(res.post.quality_report || null);
+      setContentPlan(res.content_plan);
+      setPublication(null);
+      setAnalytics(null);
+      setRecommendations(null);
+      setStage("awaiting_human");
+      setNotice("Agents 1 a 7 termines ! Le post attend votre validation humaine.");
+      setActiveTab("validation");
+      await loadWorkspace();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erreur connexion Meta");
+      setStage("idle");
+      setError(err instanceof Error ? err.message : "Erreur pendant l'execution du workflow");
     } finally {
       setBusy(false);
     }
   }
 
-  if (!user) {
+  async function handleSaveEdit(payload: {
+    title: string;
+    caption: string;
+    cta: string;
+    hashtags: string[];
+  }) {
+    if (!currentPost) return;
+    setError("");
+    setBusy(true);
+    try {
+      const updated = await editPost(currentPost.id, payload);
+      setCurrentPost(updated);
+      setNotice(`Post mis a jour (version v${updated.version}). Validation requise avant envoi.`);
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur lors de l'edition");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConnectSocial(payload: {
+    platform: "instagram" | "facebook";
+    account_name: string;
+    external_id: string;
+    access_token: string;
+  }) {
+    setError("");
+    setBusy(true);
+    try {
+      await connectSocialAccount(payload);
+      setNotice(`Compte ${payload.platform} connecte.`);
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur de connexion Meta");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteSocial(id: string) {
+    setError("");
+    setBusy(true);
+    try {
+      await deleteSocialAccount(id);
+      setNotice("Compte Meta supprime.");
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur lors de la suppression");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDecision(
+    decision: "approve" | "revision" | "reject",
+    comment: string,
+    target: "content" | "visual" | "both" = "content"
+  ) {
+    if (!currentPost) return;
+    setError("");
+    setNotice("");
+    setBusy(true);
+    if (decision === "approve") {
+      setStage("running_post");
+    }
+    try {
+      const decided = await submitDecision(currentPost.id, { decision, comment, target });
+      setCurrentPost(decided);
+
+      if (decision === "approve") {
+        const pubRes = await publishPost(decided.id, [decided.platform]);
+        setCurrentPost(pubRes.post);
+        setPublication(pubRes.publication_results);
+        setAnalytics(pubRes.analytics_report);
+        setRecommendations(pubRes.recommendations);
+        setStage("completed");
+        setNotice("Post approuve, publie (Agents 8 → 10) et memoire de marque mise a jour !");
+        setActiveTab("analytics");
+      } else if (decision === "revision") {
+        if (decided.quality_report) setQualityReport(decided.quality_report);
+        setVisualAsset(null);
+        setStage("awaiting_human");
+        setNotice("Nouvelle version generee par l'IA suite a votre demande de revision.");
+      } else {
+        setStage("rejected");
+        setNotice("Post rejete : aucune publication effectuee.");
+      }
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur lors de la validation");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (initializing) {
     return (
-      <div className="auth-box card">
-        <h1 style={{ fontSize: 22, marginBottom: 6 }}>Agentic AI Social Media</h1>
-        <p style={{ fontSize: 13, color: "var(--muted)", marginBottom: 18 }}>
-          Plateforme SaaS multi-agents avec validation humaine (HITL)
-        </p>
-
-        {error && <div className="alert alert-error">{error}</div>}
-
-        <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-          <button
-            type="button"
-            className={`tab-btn ${authMode === "login" ? "active" : ""}`}
-            onClick={() => setAuthMode("login")}
-          >
-            Connexion
-          </button>
-          <button
-            type="button"
-            className={`tab-btn ${authMode === "register" ? "active" : ""}`}
-            onClick={() => setAuthMode("register")}
-          >
-            Creer un compte entreprise
-          </button>
-        </div>
-
-        <form onSubmit={handleAuth}>
-          {authMode === "register" && (
-            <>
-              <div className="field">
-                <label>Nom de l'entreprise (Tenant)</label>
-                <input value={companyName} onChange={(e) => setCompanyName(e.target.value)} required />
-              </div>
-              <div className="field">
-                <label>Nom complet</label>
-                <input value={fullName} onChange={(e) => setFullName(e.target.value)} />
-              </div>
-            </>
-          )}
-          <div className="field">
-            <label>Email</label>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-          </div>
-          <div className="field">
-            <label>Mot de passe (8 car. min)</label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              minLength={8}
-            />
-          </div>
-          <button className="btn btn-primary" style={{ width: "100%" }} disabled={busy}>
-            {busy ? "Chargement..." : authMode === "login" ? "Se connecter" : "Creer mon espace"}
-          </button>
-        </form>
+      <div className="auth-wrapper">
+        <div className="card">Chargement de l&apos;espace de travail...</div>
       </div>
     );
   }
 
+  if (!user) {
+    return <AuthScreen onAuthenticated={loadWorkspace} />;
+  }
+
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <div className="brand-title">
-          <span>🤖</span>
-          <span>Agentic AI Social Media</span>
+      <aside className="sidebar">
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div className="brand-mark" style={{ width: 34, height: 34 }}>
+            <Sparkles size={17} />
+          </div>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: "0.95rem" }}>Agentic Social AI</div>
+            <div style={{ fontSize: "0.72rem", color: "#94a3b8" }}>Multi-Tenant Studio</div>
+          </div>
         </div>
 
-        <nav className="nav-tabs">
-          <button className={`tab-btn ${tab === "campaigns" ? "active" : ""}`} onClick={() => setTab("campaigns")}>
-            Campagnes & Orchestrateur
+        <nav className="sidebar-nav">
+          <button
+            type="button"
+            className={`nav-item ${activeTab === "campaigns" ? "active" : ""}`}
+            onClick={() => setActiveTab("campaigns")}
+          >
+            <Rocket size={17} />
+            Campagnes &amp; Pipeline
           </button>
-          <button className={`tab-btn ${tab === "hitl" ? "active" : ""}`} onClick={() => setTab("hitl")}>
-            Validation Humaine ({posts.filter((p) => p.status === "in_review").length})
+          <button
+            type="button"
+            className={`nav-item ${activeTab === "validation" ? "active" : ""}`}
+            onClick={() => setActiveTab("validation")}
+          >
+            <CheckSquare size={17} />
+            Validation Humaine
           </button>
-          <button className={`tab-btn ${tab === "brand" ? "active" : ""}`} onClick={() => setTab("brand")}>
-            Marque & Comptes Meta
+          <button
+            type="button"
+            className={`nav-item ${activeTab === "calendar" ? "active" : ""}`}
+            onClick={() => setActiveTab("calendar")}
+          >
+            <CalendarDays size={17} />
+            Calendrier Editorial
           </button>
-          <button className={`tab-btn ${tab === "analytics" ? "active" : ""}`} onClick={() => setTab("analytics")}>
-            Analytics & Memoire
+          <button
+            type="button"
+            className={`nav-item ${activeTab === "analytics" ? "active" : ""}`}
+            onClick={() => setActiveTab("analytics")}
+          >
+            <BarChart3 size={17} />
+            Analytics &amp; Memoire
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${activeTab === "social" ? "active" : ""}`}
+            onClick={() => setActiveTab("social")}
+          >
+            <Link2 size={17} />
+            Comptes Meta
           </button>
         </nav>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12 }}>
-          <span style={{ color: "var(--muted)" }}>
-            {user.email} ({user.role})
-          </span>
-          <button className="btn" onClick={logout}>
+        <div className="sidebar-footer">
+          <div style={{ fontWeight: 600 }}>{user.email}</div>
+          <div style={{ color: "#94a3b8", marginBottom: 10 }}>Role : {user.role}</div>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            style={{ width: "100%", padding: "8px 10px" }}
+            onClick={logout}
+          >
+            <LogOut size={15} />
             Deconnexion
           </button>
         </div>
-      </header>
+      </aside>
 
-      <main className="main-content">
+      <main className="main-area">
+        <PipelineBanner stage={stage} />
+
         {error && <div className="alert alert-error">{error}</div>}
-        {notice && <div className="alert alert-ok">{notice}</div>}
+        {notice && <div className="alert alert-success">{notice}</div>}
 
-        {tab === "campaigns" && (
+        {activeTab === "campaigns" && (
           <div className="grid-2">
-            <div className="card">
-              <h2>Lancer une campagne multi-agents (LangGraph)</h2>
-              <form onSubmit={handleCreateAndRunCampaign}>
-                <div className="field">
-                  <label>Nom de la campagne</label>
-                  <input value={campName} onChange={(e) => setCampName(e.target.value)} required />
-                </div>
-                <div className="field">
-                  <label>Objectif marketing</label>
-                  <textarea rows={2} value={campGoal} onChange={(e) => setCampGoal(e.target.value)} required />
-                </div>
-                <div className="field">
-                  <label>Description de l'entreprise</label>
-                  <textarea rows={3} value={bizDesc} onChange={(e) => setBizDesc(e.target.value)} />
-                </div>
-                <div className="field">
-                  <label>Plateforme cible</label>
-                  <select value={platform} onChange={(e) => setPlatform(e.target.value as "instagram" | "facebook")}>
-                    <option value="instagram">Instagram</option>
-                    <option value="facebook">Facebook</option>
-                  </select>
-                </div>
-                <div className="field">
-                  <label>Format du contenu</label>
-                  <select
-                    value={postFormat}
-                    onChange={(e) =>
-                      setPostFormat(e.target.value as "image" | "carrousel" | "reel" | "video" | "story")
-                    }
-                  >
-                    <option value="image">Post Image (1:1)</option>
-                    <option value="carrousel">Carrousel (4:5)</option>
-                    <option value="reel">Video Reel MP4 (9:16)</option>
-                    <option value="video">Video MP4 (16:9 / 1:1)</option>
-                    <option value="story">Story Video MP4 (9:16)</option>
-                  </select>
-                </div>
-                <div className="field">
-                  <label>Style de generation visuelle (Agent 5)</label>
-                  <select
-                    value={imageProvider}
-                    onChange={(e) =>
-                      setImageProvider(
-                        e.target.value as "local" | "pollinations" | "together" | "fal" | "openai" | "gemini"
-                      )
-                    }
-                  >
-                    <option value="pollinations">FLUX.1 IA Sans Cle (Pollinations.ai - Pret a l'emploi)</option>
-                    <option value="together">Together AI FLUX.1-schnell-Free (Cle TOGETHER_API_KEY)</option>
-                    <option value="fal">fal.ai PRO (FLUX.1.1 Pro + Video IA Wan/Kling - Cle FAL_API_KEY)</option>
-                    <option value="local">Design Editorial Pro (Local hors-ligne)</option>
-                    <option value="openai">OpenAI DALL-E 3 (Cle IMAGE_API_KEY OpenAI requise)</option>
-                    <option value="gemini">Google Imagen 3 (Cle IMAGE_API_KEY Gemini requise)</option>
-                  </select>
-                </div>
-                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginBottom: 14 }}>
-                  <input type="checkbox" checked={demoMode} onChange={(e) => setDemoMode(e.target.checked)} />
-                  <span>
-                    Mode Demo{" "}
-                    <strong style={{ color: demoMode ? "var(--amber)" : "var(--mint)" }}>
-                      ({demoMode ? "simule les LLM" : `LLM reel actif : ${llmProviderLabel}`})
-                    </strong>
-                  </span>
-                </label>
-                <button className="btn btn-primary" disabled={busy}>
-                  {busy ? "Orchestration en cours..." : "Generer & Soumettre a validation"}
-                </button>
-              </form>
-            </div>
-
-            <div className="card">
-              <h2>Journal d'execution des Agents (AgentRuns)</h2>
-              {runs.length === 0 ? (
-                <p style={{ fontSize: 13, color: "var(--muted)" }}>
-                  Lancez une campagne pour observer la trace de chaque agent LangGraph (1 → 7 + pause HITL).
-                </p>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  {runs.map((r) => (
-                    <div
-                      key={r.id}
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        padding: "8px 12px",
-                        background: "var(--surface-alt)",
-                        borderRadius: 8,
-                        fontSize: 12.5,
-                      }}
-                    >
-                      <strong>{r.agent_name}</strong>
-                      <span style={{ color: r.status === "success" ? "var(--mint)" : "var(--coral)", fontWeight: 700 }}>
-                        {r.status}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <h3 style={{ marginTop: 20 }}>Historique des campagnes ({campaigns.length})</h3>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {campaigns.slice(0, 5).map((c) => (
-                  <div
-                    key={c.id}
-                    style={{
-                      padding: "8px 12px",
-                      border: "1px solid var(--border)",
-                      borderRadius: 8,
-                      fontSize: 12.5,
-                    }}
-                  >
-                    <strong>{c.name}</strong> — <span style={{ color: "var(--muted)" }}>{c.status}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {tab === "hitl" && (
-          <div className="grid-2">
-            <div className="card">
-              <h2>Publications a valider ({posts.length})</h2>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16 }}>
-                {posts.map((p) => (
-                  <button
-                    key={p.id}
-                    onClick={() => {
-                      setSelectedPostId(p.id);
-                      setEditingPost(false);
-                    }}
-                    style={{
-                      textAlign: "left",
-                      padding: "10px 12px",
-                      borderRadius: 10,
-                      border: selectedPost?.id === p.id ? "2px solid var(--sky)" : "1px solid var(--border)",
-                      background: "var(--surface)",
-                      cursor: "pointer",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: 13 }}>{p.title}</div>
-                      <div style={{ fontSize: 11.5, color: "var(--muted)" }}>
-                        {p.platform.toUpperCase()} • {p.format} • v{p.version}
-                      </div>
-                    </div>
-                    <span className={`pill pill-${p.status}`}>{p.status}</span>
-                  </button>
-                ))}
-              </div>
-
-              {selectedPost && (
-                <div style={{ borderTop: "1px solid var(--border)", paddingTop: 14 }}>
-                  <h3>Audit Qualite (Agent 7)</h3>
-                  <p style={{ fontSize: 13, marginBottom: 8 }}>
-                    Score : <strong>{selectedPost.quality_report?.score ?? "N/A"} / 100</strong> • Decision :{" "}
-                    <strong>{selectedPost.quality_report?.decision ?? "accept"}</strong>
-                  </p>
-                  {selectedPost.quality_report?.revision_instructions && (
-                    <div className="alert alert-error" style={{ fontSize: 12 }}>
-                      {selectedPost.quality_report.revision_instructions}
-                    </div>
-                  )}
-
-                  <div className="field" style={{ marginTop: 10 }}>
-                    <label>Commentaire / Consigne de revision</label>
+            <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+              <div className="card">
+                <h2 style={{ marginTop: 0 }}>1. Creer une campagne</h2>
+                <form onSubmit={handleCreateCampaign}>
+                  <div className="field">
+                    <label>Nom de la campagne</label>
                     <input
-                      value={hitlComment}
-                      onChange={(e) => setHitlComment(e.target.value)}
-                      placeholder="Ex: Rendre le CTA plus percutant..."
+                      required
+                      minLength={2}
+                      placeholder="Ex: Lancement Savon Bio"
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
                     />
                   </div>
-
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-                    <button className="btn btn-mint" disabled={busy} onClick={() => handleDecision("approve")}>
-                      ✓ Approuver (v{selectedPost.version})
-                    </button>
-                    <button
-                      className="btn btn-sky"
-                      disabled={busy}
-                      onClick={() => {
-                        setEditTitle(selectedPost.title);
-                        setEditCaption(selectedPost.caption);
-                        setEditCta(selectedPost.cta);
-                        setEditingPost(!editingPost);
-                      }}
-                    >
-                      ✏️ Editer
-                    </button>
-                    <button className="btn btn-amber" disabled={busy} onClick={() => handleDecision("revision")}>
-                      🔄 Demander revision
-                    </button>
-                    <button className="btn btn-coral" disabled={busy} onClick={() => handleDecision("reject")}>
-                      ✕ Rejeter
-                    </button>
+                  <div className="field">
+                    <label>Objectif marketing</label>
+                    <input
+                      required
+                      placeholder="Ex: Augmenter la notoriete sur Instagram"
+                      value={newGoal}
+                      onChange={(e) => setNewGoal(e.target.value)}
+                    />
                   </div>
-
-                  {editingPost && (
-                    <div style={{ padding: 12, background: "var(--surface-alt)", borderRadius: 10, marginBottom: 12 }}>
-                      <div className="field">
-                        <label>Titre</label>
-                        <input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
-                      </div>
-                      <div className="field">
-                        <label>Legende</label>
-                        <textarea rows={3} value={editCaption} onChange={(e) => setEditCaption(e.target.value)} />
-                      </div>
-                      <div className="field">
-                        <label>CTA</label>
-                        <input value={editCta} onChange={(e) => setEditCta(e.target.value)} />
-                      </div>
-                      <button className="btn btn-primary" disabled={busy} onClick={() => handleDecision("edit")}>
-                        Enregistrer (invalide l'approbation precedente)
-                      </button>
-                    </div>
-                  )}
-
-                  <button
-                    className="btn btn-primary"
-                    style={{ width: "100%" }}
-                    disabled={busy || selectedPost.status !== "approved"}
-                    onClick={handlePublish}
-                  >
-                    🚀 Publier via Meta API (Agents 8 → 9 → 10)
+                  <button type="submit" className="btn btn-ghost" disabled={busy}>
+                    <Plus size={16} />
+                    Creer la campagne
                   </button>
-                </div>
-              )}
-            </div>
+                </form>
+              </div>
 
-            <div className="card">
-              <h2>Apercu Realiste ({selectedPost?.platform || "instagram"})</h2>
-              {selectedPost ? (
-                <div>
-                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
-                    <strong>{selectedPost.title}</strong>
-                    <span className={`pill pill-${selectedPost.status}`}>v{selectedPost.version}</span>
-                  </div>
-                  {selectedPost.media[0] &&
-                    (selectedPost.media[0].media_type === "video" ? (
-                      <video
-                        className="post-preview-img"
-                        src={`${API_BASE}${selectedPost.media[0].file_path}`}
-                        controls
-                        autoPlay
-                        loop
-                        muted
-                        playsInline
-                      />
-                    ) : (
-                      <img
-                        className="post-preview-img"
-                        src={`${API_BASE}${selectedPost.media[0].file_path}`}
-                        alt={selectedPost.title}
-                      />
-                    ))}
-                  <p style={{ fontSize: 13.5, marginBottom: 8 }}>{selectedPost.caption}</p>
-                  <p style={{ fontSize: 13, fontWeight: 600, color: "var(--sky)", marginBottom: 8 }}>
-                    {selectedPost.cta}
-                  </p>
-                  <p style={{ fontSize: 12, color: "var(--lavender)", fontWeight: 600 }}>
-                    {selectedPost.hashtags.join(" ")}
-                  </p>
-
-                  {selectedPost.publications.length > 0 && (
-                    <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--border)" }}>
-                      <h3>Resultats de publication</h3>
-                      {selectedPost.publications.map((pub) => (
-                        <div key={pub.id} style={{ fontSize: 12 }}>
-                          {pub.platform} : <strong>{pub.status}</strong> ({pub.external_post_id || pub.error})
-                        </div>
-                      ))}
+              <div className="card">
+                <h3 style={{ marginTop: 0 }}>Profil de marque actif</h3>
+                {brandProfile.brand_name || brandProfile.sector ? (
+                  <div style={{ fontSize: "0.9rem", display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div>
+                      <strong>Marque :</strong> {brandProfile.brand_name || "—"} ({brandProfile.sector})
                     </div>
-                  )}
-                </div>
-              ) : (
-                <p style={{ fontSize: 13, color: "var(--muted)" }}>Aucune publication generee pour l'instant.</p>
-              )}
-            </div>
-          </div>
-        )}
-
-        {tab === "brand" && (
-          <div className="grid-2">
-            <div className="card">
-              <h2>Profil de Marque (Agent 1)</h2>
-              {brand ? (
-                <div style={{ fontSize: 13, display: "flex", flexDirection: "column", gap: 8 }}>
-                  <div><strong>Secteur :</strong> {brand.sector}</div>
-                  <div><strong>Audience :</strong> {brand.audience}</div>
-                  <div><strong>Ton :</strong> {brand.tone}</div>
-                  <div><strong>Couleurs :</strong> {(brand.visual_identity?.colors || []).join(", ")}</div>
-                  <div><strong>Style :</strong> {brand.visual_identity?.style}</div>
-                </div>
-              ) : (
-                <p style={{ fontSize: 13, color: "var(--muted)" }}>
-                  Lancez une premiere campagne pour generer automatiquement le profil de marque.
-                </p>
-              )}
+                    <div>
+                      <strong>Audience :</strong> {brandProfile.audience || "—"}
+                    </div>
+                    <div>
+                      <strong>Ton :</strong> {brandProfile.tone || "—"}
+                    </div>
+                  </div>
+                ) : (
+                  <p style={{ color: "var(--muted)", margin: 0 }}>
+                    Sera extrait automatiquement par l&apos;Agent 1 (Business Understanding).
+                  </p>
+                )}
+              </div>
             </div>
 
             <div className="card">
-              <h2>Comptes Meta Connectes (Tokens chiffres)</h2>
-              <form onSubmit={handleConnectAccount} style={{ marginBottom: 16 }}>
+              <h2 style={{ marginTop: 0 }}>2. Lancer le workflow LangGraph (Agents 1 → 7)</h2>
+              <form onSubmit={handleRunWorkflow}>
                 <div className="field">
-                  <label>Plateforme</label>
+                  <label>Campagne cible</label>
                   <select
-                    value={accPlatform}
-                    onChange={(e) => setAccPlatform(e.target.value as "instagram" | "facebook")}
+                    value={selectedCampaignId}
+                    onChange={(e) => setSelectedCampaignId(e.target.value)}
+                    required
                   >
-                    <option value="instagram">Instagram</option>
-                    <option value="facebook">Facebook</option>
+                    <option value="">-- Selectionner une campagne --</option>
+                    {campaigns.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.status})
+                      </option>
+                    ))}
                   </select>
                 </div>
+
                 <div className="field">
-                  <label>Nom du compte</label>
-                  <input value={accName} onChange={(e) => setAccName(e.target.value)} required />
+                  <label>Description de l&apos;entreprise</label>
+                  <textarea
+                    rows={3}
+                    required
+                    minLength={5}
+                    value={businessDesc}
+                    onChange={(e) => setBusinessDesc(e.target.value)}
+                  />
                 </div>
-                <div className="field">
-                  <label>ID Externe Meta</label>
-                  <input value={accExternalId} onChange={(e) => setAccExternalId(e.target.value)} required />
+
+                <div className="grid-2">
+                  <div className="field">
+                    <label>Plateforme cible</label>
+                    <select
+                      value={platform}
+                      onChange={(e) => setPlatform(e.target.value as "instagram" | "facebook")}
+                    >
+                      <option value="instagram">Instagram</option>
+                      <option value="facebook">Facebook</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Format du contenu</label>
+                    <select
+                      value={postFormat}
+                      onChange={(e) =>
+                        setPostFormat(e.target.value as "image" | "carrousel" | "reel" | "video" | "story")
+                      }
+                    >
+                      <option value="image">Post Image (1:1)</option>
+                      <option value="carrousel">Carrousel (4:5)</option>
+                      <option value="reel">Video Reel MP4 (9:16)</option>
+                      <option value="video">Video MP4 (16:9 / 1:1)</option>
+                      <option value="story">Story Video MP4 (9:16)</option>
+                    </select>
+                  </div>
                 </div>
-                <div className="field">
-                  <label>Token OAuth (chiffre au repos cote serveur)</label>
-                  <input type="password" value={accToken} onChange={(e) => setAccToken(e.target.value)} />
+
+                <div className="grid-3">
+                  <div className="field">
+                    <label>Moteur visuel</label>
+                    <select value={imageProvider} onChange={(e) => setImageProvider(e.target.value)}>
+                      <option value="pollinations">Pollinations FLUX (Gratuit)</option>
+                      <option value="local">Studio Editorial Local</option>
+                      <option value="together">Together FLUX.1-schnell</option>
+                      <option value="fal">fal.ai FLUX Pro / Video (credits requis)</option>
+                      <option value="openai">OpenAI Images (credits requis)</option>
+                      <option value="gemini">Google Imagen 3 (facturation requise)</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Posts / semaine</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={14}
+                      value={postsPerWeek}
+                      onChange={(e) => setPostsPerWeek(Number(e.target.value))}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Semaines</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={8}
+                      value={weeks}
+                      onChange={(e) => setWeeks(Number(e.target.value))}
+                    />
+                  </div>
                 </div>
-                <button className="btn btn-primary" disabled={busy}>
-                  Connecter le compte
+
+                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.88rem", marginBottom: 14 }}>
+                  <input type="checkbox" checked={demoMode} onChange={(e) => setDemoMode(e.target.checked)} />
+                  <span>
+                    Mode Demo ({demoMode ? "simulateur rapide" : `LLM reel : ${llmLabel}`})
+                  </span>
+                </label>
+
+                <button type="submit" className="btn btn-primary" disabled={busy || !selectedCampaignId}>
+                  <Play size={16} />
+                  {busy ? "Execution des 7 agents IA en cours..." : "Generer et soumettre a validation"}
                 </button>
               </form>
 
-              {accounts.map((a) => (
-                <div
-                  key={a.id}
-                  style={{
-                    padding: "8px 12px",
-                    border: "1px solid var(--border)",
-                    borderRadius: 8,
-                    fontSize: 12.5,
-                    marginBottom: 6,
-                    display: "flex",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <span>
-                    <strong>{a.platform}</strong> — {a.account_name} ({a.external_id})
-                  </span>
-                  <span style={{ color: "var(--mint)", fontWeight: 700 }}>
-                    {a.has_token ? "Token chiffre ✓" : "Sandbox"}
-                  </span>
+              {posts.length > 0 && (
+                <div style={{ marginTop: 20 }}>
+                  <h4 style={{ margin: "0 0 8px 0" }}>Publications en base ({posts.length})</h4>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    {posts.slice(0, 5).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className="btn btn-ghost"
+                        style={{ justifyContent: "space-between", textAlign: "left" }}
+                        onClick={() => {
+                          setCurrentPost(p);
+                          setCurrentDraft(null);
+                          setVisualAsset(null);
+                          setQualityReport(p.quality_report || null);
+                          setActiveTab("validation");
+                        }}
+                      >
+                        <span>
+                          <strong>{p.title || "Sans titre"}</strong> · {p.platform} ({p.format || "image"})
+                        </span>
+                        <span className="badge badge-human">
+                          v{p.version} · {p.status}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              ))}
+              )}
             </div>
           </div>
         )}
 
-        {tab === "analytics" && (
-          <div>
-            <div className="grid-3" style={{ marginBottom: 20 }}>
-              <div className="card">
-                <div style={{ fontSize: 12, color: "var(--muted)" }}>Publications reussies</div>
-                <div style={{ fontSize: 28, fontWeight: 800, color: "var(--sky)" }}>
-                  {analytics?.published_count ?? 0}
-                </div>
-              </div>
-              <div className="card">
-                <div style={{ fontSize: 12, color: "var(--muted)" }}>Portee totale (Reach)</div>
-                <div style={{ fontSize: 28, fontWeight: 800, color: "var(--lavender)" }}>
-                  {analytics?.total_reach ?? 0}
-                </div>
-              </div>
-              <div className="card">
-                <div style={{ fontSize: 12, color: "var(--muted)" }}>Interactions totales</div>
-                <div style={{ fontSize: 28, fontWeight: 800, color: "var(--mint)" }}>
-                  {analytics?.total_engagement ?? 0}
-                </div>
-              </div>
-            </div>
+        {activeTab === "validation" && (
+          <ValidationPanel
+            post={currentPost}
+            draft={currentDraft}
+            visualAsset={visualAsset}
+            qualityReport={qualityReport}
+            busy={busy}
+            onSaveEdit={handleSaveEdit}
+            onDecision={handleDecision}
+          />
+        )}
 
-            <div className="card">
-              <h2>Memoire de Marque & Recommandations (Agent 10 - pgvector)</h2>
-              {analytics?.memories.length ? (
-                analytics.memories.map((m) => (
-                  <div
-                    key={m.id}
-                    style={{
-                      padding: 12,
-                      background: "var(--surface-alt)",
-                      borderRadius: 8,
-                      marginBottom: 8,
-                      fontSize: 13,
-                    }}
-                  >
-                    <strong>Insight :</strong> {m.content}
-                  </div>
-                ))
-              ) : (
-                <p style={{ fontSize: 13, color: "var(--muted)" }}>
-                  Publiez un post approuve pour declencher Analytics (Agent 9) et Learning (Agent 10).
-                </p>
-              )}
-            </div>
-          </div>
+        {activeTab === "calendar" && <CalendarPanel plan={contentPlan} />}
+
+        {activeTab === "analytics" && (
+          <AnalyticsPanel
+            publication={publication}
+            analytics={analytics}
+            recommendations={recommendations}
+            summary={analyticsSummary}
+          />
+        )}
+
+        {activeTab === "social" && (
+          <SocialAccountsPanel
+            accounts={socialAccounts}
+            busy={busy}
+            onConnect={handleConnectSocial}
+            onDelete={handleDeleteSocial}
+          />
         )}
       </main>
     </div>
   );
 }
+
+export default App;

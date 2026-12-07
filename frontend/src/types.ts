@@ -14,69 +14,82 @@ export interface Campaign {
   created_at: string;
 }
 
-export interface PostMedia {
-  id: string;
-  file_path: string;
-  media_type: string;
+export interface BrandProfile {
+  brand_name?: string;
+  sector?: string;
+  products_or_services?: string[];
+  value_proposition?: string;
+  audience?: string;
+  tone?: string;
+  languages?: string[];
+  visual_identity?: {
+    colors?: string[];
+    style?: string;
+  };
+  forbidden_claims?: string[];
 }
 
-export interface Publication {
-  id: string;
-  platform: string;
-  external_post_id: string;
-  status: string;
-  error: string;
-  published_at: string | null;
-}
-
-export interface ApprovalRecord {
-  id: string;
-  decision: string;
-  comment: string;
-  post_version: number;
-  created_at: string;
-}
-
-export interface QualityReport {
-  score?: number;
-  brand_alignment?: number;
-  factual_accuracy?: boolean;
-  meta_compliance?: boolean;
-  visual_coherence?: number;
-  issues?: Array<{ category: string; severity: string; message: string; target: string }>;
-  revision_instructions?: string;
-  decision?: string;
-}
-
-export interface Post {
-  id: string;
-  campaign_id: string;
+export interface ContentPlanItem {
+  slot_index: number;
+  scheduled_date: string;
+  recommended_time?: string;
   platform: "instagram" | "facebook";
   format: string;
+  pillar: string;
+  topic: string;
+  objective: string;
+  angle: string;
+  key_message?: string;
+  cta_direction?: string;
+  visual_brief?: string;
+}
+
+export interface ContentPlan {
+  campaign_summary?: string;
+  editorial_pillars?: string[];
+  posting_cadence?: string;
+  start_date?: string;
+  posts_per_week?: number;
+  weeks?: number;
+  items?: ContentPlanItem[];
+}
+
+export interface PostDraft {
+  platform: "instagram" | "facebook";
+  format?: string;
   title: string;
+  hook?: string;
   caption: string;
   cta: string;
   hashtags: string[];
-  quality_report: QualityReport;
-  status: string;
-  version: number;
-  scheduled_at: string | null;
-  created_at: string;
-  updated_at: string;
-  media: PostMedia[];
-  approvals: ApprovalRecord[];
-  publications: Publication[];
+  keywords?: string[];
+  visual_prompt_hint?: string;
+  language?: string;
+  seo_notes?: string[];
 }
 
-export interface BrandProfile {
-  id: string;
-  sector: string;
-  audience: string;
-  tone: string;
-  languages: string[];
-  visual_identity: { colors?: string[]; style?: string };
-  data: Record<string, unknown>;
-  products: Array<{ id: string; name: string; description: string }>;
+export interface VisualAsset {
+  platform?: "instagram" | "facebook";
+  media_type?: "image" | "video";
+  format?: string;
+  aspect_ratio?: string;
+  width?: number;
+  height?: number;
+  duration_seconds?: number;
+  prompt_used?: string;
+  image_prompt?: string;
+  color_palette?: string[];
+  colors_used?: string[];
+  text_overlay?: string;
+  carousel_slides?: string[];
+  alt_text?: string;
+  file_path?: string;
+  image_url?: string;
+  video_url?: string;
+  public_url?: string;
+  provider?: string;
+  status?: string;
+  error?: string;
 }
 
 export interface SocialAccount {
@@ -88,6 +101,120 @@ export interface SocialAccount {
   created_at: string;
 }
 
+export interface QualityIssueItem {
+  category?: string;
+  severity?: string;
+  message: string;
+  target?: string;
+}
+
+export interface QualityReport {
+  score: number;
+  decision: "accept" | "revise";
+  revision_target?: string;
+  brand_alignment?: string | number;
+  visual_coherence?: number;
+  platform_compliance?: boolean;
+  meta_compliance?: boolean;
+  factual_accuracy?: boolean;
+  strengths?: string[];
+  issues?: Array<string | QualityIssueItem>;
+  revision_instructions?: string | string[];
+}
+
+export interface PostMediaItem {
+  id: string;
+  file_path: string;
+  media_type: "image" | "video" | string;
+}
+
+export interface PostRecord {
+  id: string;
+  campaign_id: string;
+  platform: "instagram" | "facebook";
+  format?: string;
+  title: string;
+  caption: string;
+  cta: string;
+  hashtags: string[];
+  quality_report?: QualityReport;
+  status: string;
+  version: number;
+  media?: PostMediaItem[];
+  media_url?: string;
+  updated_at?: string;
+}
+
+export interface RunWorkflowResponse {
+  thread_id: string;
+  interrupted: boolean;
+  next_nodes: string[];
+  demo_mode: boolean;
+  content_plan: ContentPlan;
+  visual_asset: VisualAsset;
+  post: PostRecord;
+}
+
+export interface PlatformPublicationItem {
+  platform: "instagram" | "facebook" | string;
+  status: string;
+  external_post_id?: string;
+  published_at?: string;
+  error?: string;
+}
+
+export interface PublicationResults {
+  post_id?: string;
+  approved_version?: number;
+  results?: PlatformPublicationItem[];
+  platform?: string;
+  status?: string;
+  external_post_id?: string;
+}
+
+export interface AnalyticsReport {
+  total_impressions?: number;
+  total_reach?: number;
+  total_engagement?: number;
+  average_engagement_rate?: number;
+  summary?: string;
+  what_worked?: string[];
+  what_to_improve?: string[];
+  platforms?: Array<{
+    platform: string;
+    impressions: number;
+    reach: number;
+    likes: number;
+    comments: number;
+    shares: number;
+    saves: number;
+    clicks: number;
+    engagement_rate: number;
+  }>;
+}
+
+export interface LearningRecommendations {
+  top_performing_formats?: string[];
+  top_performing_pillars?: string[];
+  memory_summary?: string;
+  recommendations?: Array<{
+    category?: string;
+    insight: string;
+    recommendation: string;
+    confidence?: number;
+  }>;
+  next_strategy_adjustments?: string[];
+  winning_patterns?: string[];
+}
+
+export interface PublishWorkflowResponse {
+  mode: string;
+  publication_results: PublicationResults;
+  analytics_report: AnalyticsReport;
+  recommendations: LearningRecommendations;
+  post: PostRecord;
+}
+
 export interface AnalyticsSummary {
   total_publications: number;
   published_count: number;
@@ -95,19 +222,11 @@ export interface AnalyticsSummary {
   total_reach: number;
   total_impressions: number;
   total_engagement: number;
-  memories: Array<{
-    id: string;
-    content: string;
-    extra: Record<string, unknown>;
-    created_at: string;
-  }>;
+  memories: Array<{ id: string; content: string; extra?: unknown; created_at: string }>;
 }
 
-export interface AgentRun {
-  id: string;
-  agent_name: string;
-  status: string;
-  output: Record<string, unknown>;
-  error: string;
-  created_at: string;
+export interface ConfigStatus {
+  llm_configured: boolean;
+  llm_provider: string;
+  image_provider: string;
 }

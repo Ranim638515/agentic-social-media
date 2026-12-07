@@ -261,7 +261,7 @@ def test_groq_client_et_visual_prompt_crafting(tmp_path, monkeypatch):
         "post_draft": {"platform": "instagram", "format": "image", "title": "Croissant Pistache"},
     })
     assert called["url"] == "https://api.groq.com/openai/v1/chat/completions"
-    assert called["model"] == "llama-3.3-70b-versatile"
+    assert called["model"] == "openai/gpt-oss-120b"
     assert "pistachio croissant" in res["visual_asset"]["prompt_used"]
 
 
@@ -319,9 +319,10 @@ def test_fal_pro_image_and_video_generation(tmp_path, monkeypatch):
     fake_mp4 = b"\x00\x00\x00\x20ftypisom_fake_mp4_video_bytes" + b"0" * 512
 
     class FakeResp:
-        def __init__(self, payload=None, content=b""):
+        def __init__(self, payload=None, content=b"", status_code=200):
             self._payload = payload or {}
             self.content = content
+            self.status_code = status_code
 
         def raise_for_status(self):
             pass
@@ -367,3 +368,195 @@ def test_fal_pro_image_and_video_generation(tmp_path, monkeypatch):
     assert asset["media_type"] == "video"
     assert asset["video_url"].endswith(".mp4")
     assert Path(asset["file_path"]).exists()
+
+
+def test_groq_429_rotation_vers_modele_suivant(monkeypatch):
+    import httpx
+    from app import llm_client
+
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    monkeypatch.setattr(settings, "llm_api_key", "gsk_test")
+    monkeypatch.setattr(settings, "llm_model", "openai/gpt-oss-120b")
+
+    models_tried = []
+
+    class FakeResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+            self.headers = {}
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+                raise httpx.HTTPStatusError("err", request=req, response=self)
+
+        def json(self):
+            return self._payload
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        models_tried.append(json["model"])
+        if len(models_tried) == 1:
+            return FakeResp(429, {"error": {"message": "Rate limit reached. Please try again in 2s."}})
+        return FakeResp(200, {"choices": [{"message": {"content": '{"ok": true}'}}]})
+
+    monkeypatch.setattr("app.llm_client.httpx.post", fake_post)
+    out = llm_client.complete("sys", "usr")
+    assert '"ok": true' in out
+    assert len(models_tried) == 2
+    assert models_tried[0] == "openai/gpt-oss-120b"
+    assert models_tried[1] != "openai/gpt-oss-120b"
+
+
+def test_pollinations_402_retry_after_et_smart_truncate(monkeypatch):
+    import io
+    from PIL import Image
+    from app.tools.image_generator import _smart_truncate, fetch_pollinations_raw_image
+
+    assert _smart_truncate("Promouvoir notre serum bio eclat et engager l'audience", 35) == "Promouvoir notre serum bio eclat et"
+
+    buf = io.BytesIO()
+    Image.new("RGB", (640, 640), (30, 80, 50)).save(buf, format="JPEG")
+    jpg_bytes = buf.getvalue()
+
+    calls = {"count": 0}
+    slept = []
+
+    class FakeResp:
+        def __init__(self, status_code, headers, content=b"", text=""):
+            self.status_code = status_code
+            self.headers = headers
+            self.content = content
+            self.text = text
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+    def fake_get(url, timeout=None, follow_redirects=None):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return FakeResp(
+                402,
+                {"content-type": "application/json"},
+                text='{"error":{"code":"FREE_LIMIT","message":"Retry after 2s"}}',
+            )
+        return FakeResp(200, {"content-type": "image/jpeg"}, content=jpg_bytes)
+
+    monkeypatch.setattr("app.tools.image_generator.httpx.get", fake_get)
+    monkeypatch.setattr("app.tools.image_generator.time.sleep", lambda s: slept.append(s))
+
+    img = fetch_pollinations_raw_image("Minimalist green glass serum bottle", 1024, 1024, seed=42)
+    assert img.size == (640, 640)
+    assert calls["count"] == 2
+    assert slept == [3.0]
+
+
+def test_openai_400_bascule_automatique_vers_pollinations_ou_local(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "media_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "image_api_key", "sk-proj-test")
+
+    class FakeErrResp:
+        status_code = 400
+        text = '{"error":{"message":"The model dall-e-3 does not exist"}}'
+
+        def json(self):
+            return {"error": {"message": "The model dall-e-3 does not exist"}}
+
+    monkeypatch.setattr("app.tools.image_generator.httpx.post", lambda *a, **k: FakeErrResp())
+    monkeypatch.setattr("app.tools.image_generator.httpx.get", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("offline")))
+
+    res = visual_generation({
+        "tenant_id": "tenant_openai_fallback",
+        "image_provider": "openai",
+        "brand_profile": BRAND_PROFILE,
+        "post_draft": {"platform": "instagram", "format": "image", "title": "Soin Naturel"},
+    })
+    asset = res["visual_asset"]
+    assert asset["status"] == "ready"
+    assert asset["provider"] == "local"
+    assert Path(asset["file_path"]).exists()
+
+
+def test_groq_400_json_validate_retry_sans_response_format(monkeypatch):
+    from app import llm_client
+
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    monkeypatch.setattr(settings, "llm_api_key", "gsk_test")
+    monkeypatch.setattr(settings, "llm_model", "qwen/qwen3.8-27b")
+
+    payloads = []
+
+    class FakeResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+            self.headers = {}
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+        def json(self):
+            return self._payload
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        payloads.append(json)
+        if len(payloads) == 1:
+            return FakeResp(400, {"error": {"message": "Failed to generate JSON", "code": "json_validate_failed"}})
+        return FakeResp(200, {"choices": [{"message": {"content": "<think>raisonnement</think>\n{\"ok\": true}"}}]})
+
+    monkeypatch.setattr("app.llm_client.httpx.post", fake_post)
+    raw = llm_client.complete("sys", "usr")
+    assert '"ok": true' in llm_client._extract_json(raw)
+    assert "response_format" in payloads[0]
+    assert "response_format" not in payloads[1]
+
+
+def test_groq_429_choisit_attente_minimale_entre_modeles(monkeypatch):
+    from app import llm_client
+
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    monkeypatch.setattr(settings, "llm_api_key", "gsk_test")
+    monkeypatch.setattr(settings, "llm_model", "openai/gpt-oss-120b")
+
+    models_tried = []
+    slept = []
+
+    class FakeResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+            self.headers = {}
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+        def json(self):
+            return self._payload
+
+    waits = {
+        "openai/gpt-oss-120b": "Please try again in 4s",
+        "openai/gpt-oss-20b": "Please try again in 12s",
+        "allam-2-7b": "Please try again in 20s",
+        "qwen/qwen3.8-27b": "Please try again in 34s",
+    }
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        m = json["model"]
+        models_tried.append(m)
+        if len(models_tried) <= 4:
+            return FakeResp(429, {"error": {"message": waits[m]}})
+        return FakeResp(200, {"choices": [{"message": {"content": '{"ok": true}'}}]})
+
+    monkeypatch.setattr("app.llm_client.httpx.post", fake_post)
+    monkeypatch.setattr("app.llm_client.time.sleep", lambda s: slept.append(s))
+
+    out = llm_client.complete("sys", "usr")
+    assert '"ok": true' in out
+    assert slept == [4.5]
+    assert models_tried[-1] == "openai/gpt-oss-120b"

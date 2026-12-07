@@ -19,14 +19,14 @@ from app.tools.video_generator import (
     resolve_video_dimensions,
 )
 
-PROMPT_CRAFTER_SYSTEM = """You are an expert Creative Director & AI Photography Prompt Engineer.
+PROMPT_CRAFTER_SYSTEM = """You are an expert Creative Director & Commercial Photography Prompt Engineer.
 Given a social media post draft and brand visual identity, produce ultra-detailed English prompts
 for an AI image generator (Flux / Pollinations / DALL-E 3 / Imagen).
 Rules:
-- Translate everything into vivid, photorealistic English photography instructions.
-- Describe the exact subject, physical environment, props, camera angle, lens (e.g. 50mm f/1.8), lighting (warm sunlight, studio softbox), textures, and brand color mood.
-- STRICTLY forbid any text, letters, logos, labels, or watermarks inside the generated image ('no text, no words, no watermark').
-- For video reels, write 2 complementary visual scenes: scene 1 (lifestyle opening shot) and scene 2 (hero product close-up)."""
+- Translate everything into vivid, authentic, photorealistic English commercial photography instructions.
+- Focus on tangible hero products, raw natural textures, architectural props, 50mm f/1.8 shallow depth of field, golden hour or softbox studio lighting, and brand color palette mood.
+- STRICTLY forbid any text, letters, logos, watermarks, anime, cartoons, 3D dolls, or artificial illustration styles ('no text, no words, no watermark, no cartoon, no anime, no illustration').
+- For video reels, write 2 complementary visual scenes: scene 1 (wide sunlit lifestyle shot) and scene 2 (intimate close-up hero product detail)."""
 
 
 def _build_visual_prompt(
@@ -54,17 +54,17 @@ def _build_visual_prompt(
     kind_label = "cinematic lifestyle photography for vertical video" if media_type == "video" else "editorial photography"
 
     fallback_parts = [
-        f"High-end {kind_label} for {platform} ({aspect_ratio}).",
-        f"Subject: {hint}.",
-        f"Style: {style}.",
+        f"Authentic commercial editorial photography for {platform} ({aspect_ratio}), shot on 50mm f/1.8 lens.",
+        f"Subject showcase: {hint}.",
+        f"Visual atmosphere: {style}, warm natural golden-hour sunlight, soft shadows, rich tactile textures.",
     ]
     if brand_name or sector:
-        fallback_parts.append(f"Brand: {brand_name} ({sector}).")
+        fallback_parts.append(f"Brand universe: {brand_name} ({sector}).")
     if colors:
-        fallback_parts.append(f"Color mood: {', '.join(colors)}.")
+        fallback_parts.append(f"Color palette mood: {', '.join(colors)}.")
     if quality_report.get("revision_instructions") and quality_report.get("revision_target") in {"visual", "both"}:
-        fallback_parts.append(f"Adjustments: {quality_report['revision_instructions']}.")
-    fallback_parts.append("No text, no words, no watermark, ultra detailed, 8k photorealistic.")
+        fallback_parts.append(f"Creative refinements: {quality_report['revision_instructions']}.")
+    fallback_parts.append("Real photographic textures, magazine cover composition, no cartoon, no anime, no illustration, no text, no words, no watermark.")
     fallback_prompt = " ".join(fallback_parts)
 
     # Si un LLM reel (ex. Groq, OpenAI, Gemini, Ollama) est configure, generer un prompt studio en anglais
@@ -148,13 +148,37 @@ def visual_generation(state: PostState, max_retries: int = 2) -> dict:
     for attempt in range(max_retries + 1):
         try:
             if is_video:
-                duration_sec = 5.0
+                duration_sec = 6.0
                 if provider == "fal":
-                    video_path, poster_path = generate_fal_ai_video(
-                        tenant_id=tenant_id,
-                        prompt=prompt_used,
-                        aspect_ratio=aspect_ratio,
-                    )
+                    try:
+                        video_path, poster_path = generate_fal_ai_video(
+                            tenant_id=tenant_id,
+                            prompt=prompt_used,
+                            aspect_ratio=aspect_ratio,
+                        )
+                    except Exception as fal_exc:
+                        if "403" in str(fal_exc) or "402" in str(fal_exc) or "Exhausted balance" in str(fal_exc):
+                            provider = "pollinations"
+                            video_path, poster_path = generate_local_branded_video(
+                                tenant_id=tenant_id,
+                                title=title,
+                                hook=hook,
+                                cta=cta,
+                                pillar=pillar,
+                                brand_name=brand_name,
+                                colors=colors,
+                                platform=platform,
+                                aspect_ratio=aspect_ratio,
+                                width=width,
+                                height=height,
+                                duration_seconds=duration_sec,
+                                provider=provider,
+                                prompt=prompt_used,
+                                scene1_prompt=s1_prompt,
+                                scene2_prompt=s2_prompt,
+                            )
+                        else:
+                            raise
                 else:
                     video_path, poster_path = generate_local_branded_video(
                         tenant_id=tenant_id,
@@ -199,44 +223,18 @@ def visual_generation(state: PostState, max_retries: int = 2) -> dict:
                 "height": height,
                 "brand_name": brand_name,
                 "title": title,
+                "hook": hook,
                 "cta": cta,
                 "pillar": pillar,
                 "colors": colors,
             }
 
-            if provider == "fal":
-                file_path = generate_fal_image(prompt_used, tenant_id, aspect_ratio, **common_meta)
-            elif provider == "together":
-                file_path = generate_together_image(
-                    prompt_used,
-                    tenant_id,
-                    width,
-                    height,
-                    brand_name=brand_name,
-                    title=title,
-                    cta=cta,
-                    pillar=pillar,
-                    colors=colors,
-                )
-            elif provider == "openai":
-                file_path = generate_openai_image(prompt_used, tenant_id, aspect_ratio, **common_meta)
-            elif provider == "gemini":
-                file_path = generate_gemini_imagen(prompt_used, tenant_id, aspect_ratio, **common_meta)
-            elif provider == "pollinations":
+            def _fallback_pollinations_or_local() -> tuple[str, object]:
                 try:
-                    file_path = generate_pollinations_image(
-                        prompt_used,
-                        tenant_id,
-                        width,
-                        height,
-                        brand_name=brand_name,
-                        title=title,
-                        cta=cta,
-                        pillar=pillar,
-                        colors=colors,
-                    )
+                    p = generate_pollinations_image(prompt_used, tenant_id, **common_meta)
+                    return ("pollinations", p)
                 except Exception:
-                    file_path = generate_local_branded_image(
+                    p = generate_local_branded_image(
                         tenant_id=tenant_id,
                         title=title,
                         hook=hook,
@@ -249,6 +247,29 @@ def visual_generation(state: PostState, max_retries: int = 2) -> dict:
                         width=width,
                         height=height,
                     )
+                    return ("local", p)
+
+            if provider in {"fal", "together", "openai", "gemini"}:
+                try:
+                    if provider == "fal":
+                        file_path = generate_fal_image(prompt_used, tenant_id, aspect_ratio, **common_meta)
+                    elif provider == "together":
+                        file_path = generate_together_image(prompt_used, tenant_id, **common_meta)
+                    elif provider == "openai":
+                        file_path = generate_openai_image(prompt_used, tenant_id, aspect_ratio, **common_meta)
+                    else:
+                        file_path = generate_gemini_imagen(prompt_used, tenant_id, aspect_ratio, **common_meta)
+                except Exception as prov_exc:
+                    msg = str(prov_exc)
+                    if any(
+                        tok in msg
+                        for tok in ("400", "401", "402", "403", "429", "Exhausted balance", "insufficient_quota", "Erreur OpenAI", "Erreur Google Imagen", "Erreur fal.ai", "manquant")
+                    ):
+                        provider, file_path = _fallback_pollinations_or_local()
+                    else:
+                        raise
+            elif provider == "pollinations":
+                provider, file_path = _fallback_pollinations_or_local()
             else:
                 file_path = generate_local_branded_image(
                     tenant_id=tenant_id,
