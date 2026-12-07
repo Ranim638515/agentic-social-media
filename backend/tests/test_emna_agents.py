@@ -53,6 +53,41 @@ def test_visual_generation_formats_et_fichier(tmp_path, monkeypatch):
     assert Path(asset.file_path).exists()
 
 
+def test_visual_generation_video_mp4_reel(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "media_dir", str(tmp_path))
+
+    res_reel = visual_generation({
+        "tenant_id": "tenant_video",
+        "brand_profile": BRAND_PROFILE,
+        "requested_format": "reel",
+        "post_draft": {
+            "platform": "instagram",
+            "format": "reel",
+            "title": "Routine Eclat en 30 secondes",
+            "hook": "Decouvrez le rituel naturel du matin",
+            "cta": "Enregistrez ce Reel",
+        },
+    })
+    asset = VisualAsset.model_validate(res_reel["visual_asset"])
+    assert asset.status == "ready"
+    assert asset.media_type == "video"
+    assert asset.aspect_ratio == "9:16"
+    assert asset.duration_seconds > 0
+    assert asset.video_url.endswith(".mp4")
+    assert Path(asset.file_path).exists()
+    assert Path(asset.file_path).stat().st_size > 1000
+    # Verifier aussi la publication video sur Meta (sandbox)
+    pub_res = publishing({
+        "approval_status": "approved",
+        "approved_version": 1,
+        "target_platforms": ["instagram", "facebook"],
+        "execute_now": True,
+        "post_draft": {"platform": "instagram", "format": "reel", "caption": "Reel test"},
+        "visual_asset": res_reel["visual_asset"],
+    })
+    assert all(r["status"] == "published" for r in pub_res["publication_results"]["results"])
+
+
 def test_visual_generation_echec_gere(monkeypatch):
     monkeypatch.setattr(settings, "image_provider", "local")
 
@@ -181,3 +216,154 @@ def test_publishing_plateformes_separees_puis_analytics_et_learning(monkeypatch)
     assert l_report.top_performing_formats == ["carrousel"]
     assert len(l_res["brand_memory"]) == 1
     assert len(l_res["brand_memory"][0]["embedding"]) == 64
+
+
+def test_groq_client_et_visual_prompt_crafting(tmp_path, monkeypatch):
+    from app import llm_client
+
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    monkeypatch.setattr(settings, "llm_api_key", "gsk_test_key")
+    monkeypatch.setattr(settings, "llm_model", "")
+    monkeypatch.setattr(settings, "media_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "image_provider", "local")
+
+    called = {}
+
+    class FakeResp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps({
+                                "image_prompt": "Editorial 50mm photo of artisan pistachio croissant on travertine table, morning sunlight, no text",
+                                "video_scene_1_prompt": "Warm sunlit bakery counter wide shot, no text",
+                                "video_scene_2_prompt": "Close-up pistachio cream pastry drizzle, no text",
+                            })
+                        }
+                    }
+                ]
+            }
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        called["url"] = url
+        called["model"] = json["model"]
+        return FakeResp()
+
+    monkeypatch.setattr("app.llm_client.httpx.post", fake_post)
+
+    res = visual_generation({
+        "tenant_id": "tenant_groq",
+        "brand_profile": BRAND_PROFILE,
+        "post_draft": {"platform": "instagram", "format": "image", "title": "Croissant Pistache"},
+    })
+    assert called["url"] == "https://api.groq.com/openai/v1/chat/completions"
+    assert called["model"] == "llama-3.3-70b-versatile"
+    assert "pistachio croissant" in res["visual_asset"]["prompt_used"]
+
+
+def test_together_flux_free_image_generation(tmp_path, monkeypatch):
+    import base64
+    import io
+    from PIL import Image
+
+    monkeypatch.setattr(settings, "together_api_key", "together_test_token")
+    monkeypatch.setattr(settings, "media_dir", str(tmp_path))
+
+    buf = io.BytesIO()
+    Image.new("RGB", (512, 512), (45, 106, 79)).save(buf, format="PNG")
+    b64_img = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    called = {}
+
+    class FakeResp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"data": [{"b64_json": b64_img}]}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        called["url"] = url
+        called["model"] = json["model"]
+        return FakeResp()
+
+    monkeypatch.setattr("app.tools.image_generator.httpx.post", fake_post)
+
+    res = visual_generation({
+        "tenant_id": "tenant_together",
+        "image_provider": "together",
+        "brand_profile": BRAND_PROFILE,
+        "post_draft": {"platform": "instagram", "format": "image", "title": "Soin Bio FLUX"},
+    })
+    assert res["visual_asset"]["status"] == "ready"
+    assert res["visual_asset"]["provider"] == "together"
+    assert called["url"] == "https://api.together.xyz/v1/images/generations"
+    assert "FLUX.1-schnell-Free" in called["model"]
+    assert Path(res["visual_asset"]["file_path"]).exists()
+
+
+def test_fal_pro_image_and_video_generation(tmp_path, monkeypatch):
+    import io
+    from PIL import Image
+
+    monkeypatch.setattr(settings, "fal_api_key", "fal_test_key")
+    monkeypatch.setattr(settings, "media_dir", str(tmp_path))
+
+    buf = io.BytesIO()
+    Image.new("RGB", (512, 512), (20, 90, 60)).save(buf, format="PNG")
+    img_bytes = buf.getvalue()
+    fake_mp4 = b"\x00\x00\x00\x20ftypisom_fake_mp4_video_bytes" + b"0" * 512
+
+    class FakeResp:
+        def __init__(self, payload=None, content=b""):
+            self._payload = payload or {}
+            self.content = content
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._payload
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        if "fal.run/" in url and "queue." not in url:
+            return FakeResp({"images": [{"url": "https://cdn.fal.test/hero.png"}]})
+        if "queue.fal.run/" in url:
+            return FakeResp({
+                "status_url": "https://queue.fal.test/status",
+                "response_url": "https://queue.fal.test/result",
+            })
+        raise AssertionError(f"Unexpected POST {url}")
+
+    def fake_get(url, headers=None, timeout=None, follow_redirects=None):
+        if url == "https://cdn.fal.test/hero.png":
+            return FakeResp(content=img_bytes)
+        if url == "https://queue.fal.test/status":
+            return FakeResp({"status": "COMPLETED"})
+        if url == "https://queue.fal.test/result":
+            return FakeResp({"video": {"url": "https://cdn.fal.test/reel.mp4"}})
+        if url == "https://cdn.fal.test/reel.mp4":
+            return FakeResp(content=fake_mp4)
+        raise AssertionError(f"Unexpected GET {url}")
+
+    monkeypatch.setattr("app.tools.image_generator.httpx.post", fake_post)
+    monkeypatch.setattr("app.tools.image_generator.httpx.get", fake_get)
+    monkeypatch.setattr("app.tools.video_generator.httpx.post", fake_post)
+    monkeypatch.setattr("app.tools.video_generator.httpx.get", fake_get)
+
+    res = visual_generation({
+        "tenant_id": "tenant_fal",
+        "image_provider": "fal",
+        "requested_format": "reel",
+        "brand_profile": BRAND_PROFILE,
+        "post_draft": {"platform": "instagram", "format": "reel", "title": "Reel Studio Pro"},
+    })
+    asset = res["visual_asset"]
+    assert asset["status"] == "ready"
+    assert asset["media_type"] == "video"
+    assert asset["video_url"].endswith(".mp4")
+    assert Path(asset["file_path"]).exists()

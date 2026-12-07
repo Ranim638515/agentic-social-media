@@ -72,7 +72,15 @@ def publish_approved_post_task(post_id: str, tenant_id: str) -> dict:
                 "cta": post.cta,
                 "hashtags": post.hashtags,
             },
-            "visual_asset": {"image_url": media.file_path if media else ""},
+            "visual_asset": (
+                {
+                    "media_type": media.media_type,
+                    "video_url": media.file_path if media.media_type == "video" else "",
+                    "image_url": media.file_path if media.media_type != "video" else "",
+                }
+                if media
+                else {}
+            ),
             "social_accounts": accounts,
         }
         pub_out = publishing(state)

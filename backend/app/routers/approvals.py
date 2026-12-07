@@ -117,19 +117,22 @@ def decide_on_post(
             if st.get("quality_report"):
                 post.quality_report = st["quality_report"]
             visual = st.get("visual_asset") or {}
-            if visual.get("image_url"):
+            media_url = visual.get("video_url") or visual.get("image_url")
+            media_kind = visual.get("media_type") or "image"
+            if media_url:
                 media = db.scalar(
                     select(PostMedia).where(PostMedia.post_id == post.id, PostMedia.tenant_id == user.tenant_id)
                 )
                 if media:
-                    media.file_path = visual["image_url"]
+                    media.file_path = media_url
+                    media.media_type = media_kind
                 else:
                     db.add(
                         PostMedia(
                             tenant_id=user.tenant_id,
                             post_id=post.id,
-                            file_path=visual["image_url"],
-                            media_type="image",
+                            file_path=media_url,
+                            media_type=media_kind,
                         )
                     )
             db.commit()

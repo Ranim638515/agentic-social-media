@@ -42,7 +42,12 @@ export function App() {
     "Atelier Naturel fabrique des cosmetiques bio a base d'actifs botaniques pour les 25-45 ans."
   );
   const [platform, setPlatform] = useState<"instagram" | "facebook">("instagram");
+  const [postFormat, setPostFormat] = useState<"image" | "carrousel" | "reel" | "video" | "story">("image");
+  const [imageProvider, setImageProvider] = useState<
+    "local" | "pollinations" | "together" | "fal" | "openai" | "gemini"
+  >("pollinations");
   const [demoMode, setDemoMode] = useState(true);
+  const [llmProviderLabel, setLlmProviderLabel] = useState("demo");
 
   // HITL edit & comment
   const [editingPost, setEditingPost] = useState(false);
@@ -61,16 +66,22 @@ export function App() {
 
   async function refreshAll() {
     try {
-      const [cList, pList, accList, aSum] = await Promise.all([
+      const [cList, pList, accList, aSum, cfg] = await Promise.all([
         api.listCampaigns(),
         api.listPosts(),
         api.listSocialAccounts(),
         api.getAnalyticsSummary(),
+        api.getConfigStatus(),
       ]);
       setCampaigns(cList);
       setPosts(pList);
       setAccounts(accList);
       setAnalytics(aSum);
+      setLlmProviderLabel(cfg.llm_provider);
+      setDemoMode(!cfg.llm_configured);
+      if (["local", "pollinations", "together", "fal", "openai", "gemini"].includes(cfg.image_provider)) {
+        setImageProvider(cfg.image_provider as "local" | "pollinations" | "together" | "fal" | "openai" | "gemini");
+      }
       if (pList.length > 0 && !selectedPostId) {
         setSelectedPostId(pList[0].id);
       }
@@ -134,6 +145,8 @@ export function App() {
       const res = await api.runCampaign(c.id, {
         business_description: bizDesc,
         platform,
+        post_format: postFormat,
+        image_provider: imageProvider,
         demo_mode: demoMode,
       });
       const rList = await api.listCampaignRuns(c.id);
@@ -341,9 +354,47 @@ export function App() {
                     <option value="facebook">Facebook</option>
                   </select>
                 </div>
+                <div className="field">
+                  <label>Format du contenu</label>
+                  <select
+                    value={postFormat}
+                    onChange={(e) =>
+                      setPostFormat(e.target.value as "image" | "carrousel" | "reel" | "video" | "story")
+                    }
+                  >
+                    <option value="image">Post Image (1:1)</option>
+                    <option value="carrousel">Carrousel (4:5)</option>
+                    <option value="reel">Video Reel MP4 (9:16)</option>
+                    <option value="video">Video MP4 (16:9 / 1:1)</option>
+                    <option value="story">Story Video MP4 (9:16)</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Style de generation visuelle (Agent 5)</label>
+                  <select
+                    value={imageProvider}
+                    onChange={(e) =>
+                      setImageProvider(
+                        e.target.value as "local" | "pollinations" | "together" | "fal" | "openai" | "gemini"
+                      )
+                    }
+                  >
+                    <option value="pollinations">FLUX.1 IA Sans Cle (Pollinations.ai - Pret a l'emploi)</option>
+                    <option value="together">Together AI FLUX.1-schnell-Free (Cle TOGETHER_API_KEY)</option>
+                    <option value="fal">fal.ai PRO (FLUX.1.1 Pro + Video IA Wan/Kling - Cle FAL_API_KEY)</option>
+                    <option value="local">Design Editorial Pro (Local hors-ligne)</option>
+                    <option value="openai">OpenAI DALL-E 3 (Cle IMAGE_API_KEY OpenAI requise)</option>
+                    <option value="gemini">Google Imagen 3 (Cle IMAGE_API_KEY Gemini requise)</option>
+                  </select>
+                </div>
                 <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginBottom: 14 }}>
                   <input type="checkbox" checked={demoMode} onChange={(e) => setDemoMode(e.target.checked)} />
-                  Mode Demo (simule les LLM si aucune cle API n'est configuree)
+                  <span>
+                    Mode Demo{" "}
+                    <strong style={{ color: demoMode ? "var(--amber)" : "var(--mint)" }}>
+                      ({demoMode ? "simule les LLM" : `LLM reel actif : ${llmProviderLabel}`})
+                    </strong>
+                  </span>
                 </label>
                 <button className="btn btn-primary" disabled={busy}>
                   {busy ? "Orchestration en cours..." : "Generer & Soumettre a validation"}
@@ -521,13 +572,24 @@ export function App() {
                     <strong>{selectedPost.title}</strong>
                     <span className={`pill pill-${selectedPost.status}`}>v{selectedPost.version}</span>
                   </div>
-                  {selectedPost.media[0] && (
-                    <img
-                      className="post-preview-img"
-                      src={`${API_BASE}${selectedPost.media[0].file_path}`}
-                      alt={selectedPost.title}
-                    />
-                  )}
+                  {selectedPost.media[0] &&
+                    (selectedPost.media[0].media_type === "video" ? (
+                      <video
+                        className="post-preview-img"
+                        src={`${API_BASE}${selectedPost.media[0].file_path}`}
+                        controls
+                        autoPlay
+                        loop
+                        muted
+                        playsInline
+                      />
+                    ) : (
+                      <img
+                        className="post-preview-img"
+                        src={`${API_BASE}${selectedPost.media[0].file_path}`}
+                        alt={selectedPost.title}
+                      />
+                    ))}
                   <p style={{ fontSize: 13.5, marginBottom: 8 }}>{selectedPost.caption}</p>
                   <p style={{ fontSize: 13, fontWeight: 600, color: "var(--sky)", marginBottom: 8 }}>
                     {selectedPost.cta}

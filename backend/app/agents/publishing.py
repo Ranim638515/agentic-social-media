@@ -37,6 +37,8 @@ def publishing(state: PostState) -> dict:
 
     visual_asset = state.get("visual_asset") or {}
     image_url = visual_asset.get("image_url") or ""
+    video_url = visual_asset.get("video_url") or ""
+    media_type = visual_asset.get("media_type") or ("video" if video_url else "image")
     message = _format_caption(post_draft)
 
     platforms = state.get("target_platforms") or [post_draft.get("platform") or "instagram"]
@@ -80,6 +82,8 @@ def publishing(state: PostState) -> dict:
                     access_token=token,
                     caption=message,
                     image_url=image_url,
+                    video_url=video_url,
+                    media_type=media_type,
                 )
             else:
                 res = publish_to_facebook(
@@ -87,6 +91,8 @@ def publishing(state: PostState) -> dict:
                     access_token=token,
                     message=message,
                     image_url=image_url,
+                    video_url=video_url,
+                    media_type=media_type,
                 )
             results.append(
                 PlatformPublicationResult(

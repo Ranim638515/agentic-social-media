@@ -23,8 +23,10 @@ def publish_to_facebook(
     access_token: str,
     message: str,
     image_url: str = "",
+    video_url: str = "",
+    media_type: str = "image",
 ) -> dict:
-    """Publie un post sur une Page Facebook via Meta Graph API."""
+    """Publie un post (texte, photo ou video) sur une Page Facebook via Meta Graph API."""
     if _is_sandbox(access_token):
         if page_id == "force_error":
             raise RuntimeError("Erreur simulee Meta Facebook : permissions insuffisantes")
@@ -35,7 +37,13 @@ def publish_to_facebook(
         }
 
     base = _graph_base()
-    if image_url and image_url.startswith("http"):
+    if media_type == "video" and video_url and video_url.startswith("http"):
+        resp = httpx.post(
+            f"{base}/{page_id}/videos",
+            data={"file_url": video_url, "description": message, "access_token": access_token},
+            timeout=60,
+        )
+    elif image_url and image_url.startswith("http"):
         resp = httpx.post(
             f"{base}/{page_id}/photos",
             data={"url": image_url, "caption": message, "access_token": access_token},
@@ -62,8 +70,10 @@ def publish_to_instagram(
     access_token: str,
     caption: str,
     image_url: str = "",
+    video_url: str = "",
+    media_type: str = "image",
 ) -> dict:
-    """Publie un media sur un compte professionnel Instagram (creation container + publish)."""
+    """Publie une image ou un Reel video sur un compte professionnel Instagram."""
     if _is_sandbox(access_token):
         if ig_user_id == "force_error":
             raise RuntimeError("Erreur simulee Meta Instagram : container rejete")
@@ -73,14 +83,25 @@ def publish_to_instagram(
             "sandbox": True,
         }
 
-    if not image_url or not image_url.startswith("http"):
-        raise ValueError("Instagram Graph API exige une URL publique HTTP(S) pour le visuel")
-
     base = _graph_base()
+    if media_type == "video":
+        if not video_url or not video_url.startswith("http"):
+            raise ValueError("Instagram Reels API exige une URL publique HTTP(S) pour la video")
+        payload = {
+            "media_type": "REELS",
+            "video_url": video_url,
+            "caption": caption,
+            "access_token": access_token,
+        }
+    else:
+        if not image_url or not image_url.startswith("http"):
+            raise ValueError("Instagram Graph API exige une URL publique HTTP(S) pour le visuel")
+        payload = {"image_url": image_url, "caption": caption, "access_token": access_token}
+
     container_resp = httpx.post(
         f"{base}/{ig_user_id}/media",
-        data={"image_url": image_url, "caption": caption, "access_token": access_token},
-        timeout=30,
+        data=payload,
+        timeout=60,
     )
     container_resp.raise_for_status()
     creation_id = container_resp.json()["id"]

@@ -84,15 +84,24 @@ class PostDraft(BaseModel):
     seo_notes: list[str] = Field(default_factory=list)
 
 
+class VisualPromptSpec(BaseModel):
+    image_prompt: str = Field(description="Detailed English commercial photography prompt, no text or watermarks")
+    video_scene_1_prompt: str = Field(default="", description="Opening lifestyle shot prompt in English")
+    video_scene_2_prompt: str = Field(default="", description="Hero product close-up prompt in English")
+
+
 class VisualAsset(BaseModel):
     platform: Literal["instagram", "facebook"] = "instagram"
+    media_type: Literal["image", "video"] = "image"
     format: str = "image"
     aspect_ratio: str = "1:1"
     width: int = 1080
     height: int = 1080
+    duration_seconds: float = 0.0
     prompt_used: str = ""
     file_path: str = ""
     image_url: str = ""
+    video_url: str = ""
     colors_used: list[str] = Field(default_factory=list)
     provider: str = "local"
     status: Literal["ready", "failed"] = "ready"

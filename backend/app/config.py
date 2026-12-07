@@ -16,9 +16,18 @@ class Settings(BaseSettings):
     tavily_api_key: str = ""
 
     # Visuels & Media (Agent 5)
-    image_provider: str = "local"  # local | openai
+    image_provider: str = "pollinations"  # pollinations | together | fal | local | openai | gemini
     image_api_key: str = ""
     media_dir: str = "media"
+
+    # fal.ai PRO (FLUX.1.1 Pro + Kling / Wan 2.1 Video)
+    fal_api_key: str = ""
+    fal_image_model: str = "fal-ai/flux-pro/v1.1"
+    fal_video_model: str = "fal-ai/wan-i2v"
+
+    # Together AI (FLUX.1-schnell-Free)
+    together_api_key: str = ""
+    together_image_model: str = "black-forest-labs/FLUX.1-schnell-Free"
 
     # Celery + Redis (Agents 8 & 9)
     redis_url: str = "redis://localhost:6379/0"

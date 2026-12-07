@@ -74,7 +74,13 @@ export const api = {
 
   runCampaign: (
     campaignId: string,
-    payload: { business_description: string; platform: string; demo_mode: boolean }
+    payload: {
+      business_description: string;
+      platform: string;
+      post_format: string;
+      image_provider: string;
+      demo_mode: boolean;
+    }
   ) =>
     request<{
       thread_id: string;
@@ -143,4 +149,9 @@ export const api = {
     }),
 
   getAnalyticsSummary: () => request<AnalyticsSummary>("/workflows/analytics/summary"),
+
+  getConfigStatus: () =>
+    request<{ llm_configured: boolean; llm_provider: string; image_provider: string }>(
+      "/workflows/config-status"
+    ),
 };

@@ -35,6 +35,8 @@ class PostState(TypedDict, total=False):
     post_id: str
     target_platforms: list[str]
     scheduled_at: str
+    image_provider: str      # optionnel : local | pollinations | openai | gemini
+    requested_format: str    # optionnel : image | carrousel | reel | video | story
 
     # Validation humaine
     approval_status: str     # "approved", "edited", "revision", "rejected"

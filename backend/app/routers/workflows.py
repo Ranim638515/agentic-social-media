@@ -44,6 +44,8 @@ router = APIRouter(prefix="/workflows", tags=["workflows"])
 class RunCampaignIn(BaseModel):
     business_description: str = ""
     platform: str = "instagram"
+    post_format: str = "image"  # image | carrousel | reel | video | story
+    image_provider: str = ""
     posts_per_week: int = 3
     weeks: int = 1
     demo_mode: bool = False
@@ -56,54 +58,62 @@ class PublishPostIn(BaseModel):
 
 
 @contextmanager
-def _demo_llm_context(campaign_goal: str, business_description: str, platform: str):
-    """Simulateur LLM deterministe pour executer le graphe complet sans cle API externe."""
-    goal = campaign_goal or "Developper la notoriete et l'engagement"
-    desc = business_description or "Marque moderne eco-responsable"
+def _demo_llm_context(campaign_goal: str, business_description: str, platform: str, post_format: str = "image"):
+    """Simulateur LLM contextuel adapte dynamiquement a l'entreprise et l'objectif fournis."""
+    import re
+
+    goal = (campaign_goal or "Developper la notoriete et l'engagement").strip()
+    desc = (business_description or "Marque moderne et authentique").strip()
+    fmt = post_format or ("carrousel" if platform == "instagram" else "image")
+
+    hex_colors = re.findall(r"#[0-9A-Fa-f]{6}", desc) or ["#2D6A4F", "#D8F3DC"]
+    first_words = desc.split(" est ")[0].split(",")[0].strip()
+    inferred_brand = first_words[:36] if 2 <= len(first_words) <= 40 else "Ma Marque"
+    scene_hint = f"{desc[:140]} — {goal[:90]}"
 
     def fake_complete(system: str, user: str) -> str:
         s_low = system.lower()
         if "'business understanding'" in s_low:
             return json.dumps({
-                "brand_name": "Atelier Naturel",
-                "sector": "Cosmetiques & Bien-etre",
-                "products_or_services": ["Serum Eclat Bio", "Creme Hydratante Naturelle"],
-                "value_proposition": f"Solutions authentiques alignees sur : {desc[:80]}",
-                "audience": "Jeunes actifs 24-42 ans sensibles a la qualite et la transparence",
-                "tone": "Chaleureux, pedagogique et authentique",
+                "brand_name": inferred_brand,
+                "sector": "Commerce & Lifestyle",
+                "products_or_services": [goal[:60]],
+                "value_proposition": desc[:160],
+                "audience": "Clients locaux et digitaux 20-45 ans",
+                "tone": "Chaleureux, authentique et inspirant",
                 "languages": ["fr"],
-                "visual_identity": {"colors": ["#2D6A4F", "#D8F3DC"], "style": "Minimaliste lumineux"},
+                "visual_identity": {"colors": hex_colors[:2], "style": "Editorial moderne lumineux"},
                 "forbidden_claims": ["guerison garantie", "miracle instantane"],
             })
         if "'research'" in s_low:
             return json.dumps({
                 "sector_trends": [
                     {
-                        "title": "Transparence des ingredients (Clean Beauty)",
-                        "description": "Les audiences privilegient les routines simples et sourcees.",
+                        "title": f"Tendances actuelles autour de : {goal[:50]}",
+                        "description": "Les contenus authentiques et immersifs generent 2x plus d'interactions.",
                         "why_relevant": f"Directement lie a l'objectif : {goal}",
                         "source_url": "",
                     }
                 ],
-                "audience_insights": ["Forte demande de contenus educatifs courts", "Engagement eleve sur les carrousels"],
+                "audience_insights": ["Forte demande de visuels immersifs", "Engagement eleve sur les formats courts"],
                 "content_angles": [
                     {
-                        "pillar": "Education",
-                        "idea": "Decrypter les actifs naturels essentiels",
-                        "format": "carrousel" if platform == "instagram" else "image",
-                        "hook": "Savez-vous vraiment ce qui nourrit votre peau ?",
+                        "pillar": "Decouverte",
+                        "idea": goal[:80],
+                        "format": fmt,
+                        "hook": f"Decouvrez l'univers {inferred_brand} !",
                         "platforms": ["instagram", "facebook"],
                     }
                 ],
-                "seasonal_or_timely_hooks": ["Routine de saison"],
-                "trending_keywords_and_topics": ["soins naturels", "clean beauty", "routine eclat"],
-                "competitor_opportunities": ["Montrer les coulisses de fabrication"],
+                "seasonal_or_timely_hooks": ["Nouveaute de saison"],
+                "trending_keywords_and_topics": [inferred_brand.lower(), "nouveaute", "qualite"],
+                "competitor_opportunities": ["Mettre en avant le savoir-faire artisanal"],
                 "sources": [],
             })
         if "'strategy'" in s_low:
             return json.dumps({
                 "campaign_summary": f"Plan editorial axe sur : {goal}",
-                "editorial_pillars": ["Education", "Coulisses", "Promotion"],
+                "editorial_pillars": ["Decouverte", "Coulisses", "Offre"],
                 "posting_cadence": "3 publications par semaine",
                 "start_date": datetime.now(timezone.utc).date().isoformat(),
                 "posts_per_week": 3,
@@ -114,50 +124,45 @@ def _demo_llm_context(campaign_goal: str, business_description: str, platform: s
                         "scheduled_date": datetime.now(timezone.utc).date().isoformat(),
                         "recommended_time": "18:00",
                         "platform": platform if platform in {"instagram", "facebook"} else "instagram",
-                        "format": "carrousel" if platform == "instagram" else "image",
-                        "pillar": "Education",
-                        "topic": f"Lancement & valeur ajoutee : {goal[:60]}",
+                        "format": fmt,
+                        "pillar": "Decouverte",
+                        "topic": goal[:70],
                         "objective": "engagement",
-                        "angle": "Approche pedagogique et transparente",
-                        "key_message": "Des formules pures, efficaces et respectueuses.",
-                        "cta_direction": "Enregistrez ce post et decouvrez le lien en bio.",
-                        "visual_brief": "Composition lumineuse avec accents vert foret et creme.",
+                        "angle": "Approche immersive et authentique",
+                        "key_message": desc[:120],
+                        "cta_direction": "Enregistrez ce post et decouvrez-en plus en bio.",
+                        "visual_brief": scene_hint,
                     }
                 ],
             })
         if "'content generation'" in s_low:
             return json.dumps({
                 "platform": platform if platform in {"instagram", "facebook"} else "instagram",
-                "format": "carrousel" if platform == "instagram" else "image",
-                "title": f"Votre routine eclat : {goal[:45]}",
-                "hook": "Et si 3 gestes simples suffisaient a transformer votre quotidien ?",
-                "caption": (
-                    f"Decouvrez comment notre approche repond a votre objectif ({goal}). "
-                    "Formule epuree, transparence totale et efficacite douce au service de votre peau."
-                ),
-                "cta": "Enregistrez ce post et partagez votre avis en commentaire !",
-                "hashtags": ["#SoinsNaturels", "#CleanBeauty", "#RoutineEclat"],
-                "keywords": ["soins naturels", "routine eclat"],
-                "visual_prompt_hint": "Flacon minimaliste entoure de feuilles vertes sur fond lin clair",
+                "format": fmt,
+                "title": goal[:52],
+                "hook": f"Pret(e) a decouvrir la nouveaute {inferred_brand} ?",
+                "caption": f"{desc[:150]}\n\nFocus campagne : {goal}.",
+                "cta": "Enregistrez ce post et dites-nous ce que vous en pensez en commentaire !",
+                "hashtags": [f"#{re.sub(r'[^a-zA-Z0-9]', '', inferred_brand) or 'Marque'}", "#Nouveaute", "#Tendance"],
+                "keywords": [inferred_brand.lower(), "nouveaute"],
+                "visual_prompt_hint": scene_hint,
                 "language": "fr",
                 "seo_notes": [],
             })
         if "'seo optimization'" in s_low:
+            clean_tag = "#" + (re.sub(r"[^a-zA-Z0-9]", "", inferred_brand) or "Marque")
             return json.dumps({
                 "platform": platform if platform in {"instagram", "facebook"} else "instagram",
-                "format": "carrousel" if platform == "instagram" else "image",
-                "title": f"Routine Eclat Naturelle : {goal[:45]}",
-                "hook": "Et si 3 gestes simples suffisaient a transformer votre quotidien ?",
-                "caption": (
-                    f"Decouvrez comment notre approche soins naturels repond a votre objectif ({goal}). "
-                    "Formule clean beauty, transparence totale et efficacite douce."
-                ),
-                "cta": "Enregistrez ce post et cliquez sur le lien en bio pour en savoir plus !",
-                "hashtags": ["#SoinsNaturels", "#CleanBeauty", "#RoutineEclat", "#BeauteResponsable"],
-                "keywords": ["soins naturels", "clean beauty", "routine eclat"],
-                "visual_prompt_hint": "Flacon minimaliste entoure de feuilles vertes sur fond lin clair",
+                "format": fmt,
+                "title": goal[:55],
+                "hook": f"Pret(e) a decouvrir la nouveaute {inferred_brand} ?",
+                "caption": f"{desc[:150]}\n\nObjectif : {goal}.",
+                "cta": "Enregistrez ce post et cliquez sur le lien en bio !",
+                "hashtags": [clean_tag, "#Nouveaute", "#Qualite", "#Inspiration"],
+                "keywords": [inferred_brand.lower(), "nouveaute", "inspiration"],
+                "visual_prompt_hint": scene_hint,
                 "language": "fr",
-                "seo_notes": ["Mots-cles clean beauty integres", "CTA adapte a la plateforme"],
+                "seo_notes": ["Mots-cles adaptes a la marque", "CTA optimise pour la plateforme"],
             })
         if "'quality control'" in s_low:
             return json.dumps({
@@ -248,6 +253,8 @@ def run_campaign_workflow(
         "weeks": body.weeks,
         "brand_memory": memories,
         "target_platforms": [body.platform],
+        "image_provider": body.image_provider or settings.image_provider,
+        "requested_format": body.post_format,
     }
     if profile_row and profile_row.data:
         initial_state["brand_profile"] = profile_row.data
@@ -257,7 +264,12 @@ def run_campaign_workflow(
     )
 
     if use_demo:
-        with _demo_llm_context(campaign.goal or campaign.name, initial_state["business_description"], body.platform):
+        with _demo_llm_context(
+            campaign.goal or campaign.name,
+            initial_state["business_description"],
+            body.platform,
+            body.post_format,
+        ):
             res = start_workflow(thread_id=thread_id, initial_state=initial_state)
     else:
         res = start_workflow(thread_id=thread_id, initial_state=initial_state)
@@ -307,13 +319,15 @@ def run_campaign_workflow(
     db.add(post)
     db.flush()
 
-    if visual.get("image_url"):
+    media_url = visual.get("video_url") or visual.get("image_url")
+    media_kind = visual.get("media_type") or "image"
+    if media_url:
         db.add(
             PostMedia(
                 tenant_id=user.tenant_id,
                 post_id=post.id,
-                file_path=visual["image_url"],
-                media_type="image",
+                file_path=media_url,
+                media_type=media_kind,
             )
         )
 
@@ -415,7 +429,15 @@ def publish_approved_post(
                 "cta": post.cta,
                 "hashtags": post.hashtags or [],
             },
-            "visual_asset": {"image_url": media.file_path if media else ""},
+            "visual_asset": (
+                {
+                    "media_type": media.media_type,
+                    "video_url": media.file_path if media.media_type == "video" else "",
+                    "image_url": media.file_path if media.media_type != "video" else "",
+                }
+                if media
+                else {}
+            ),
             "social_accounts": accounts,
             "current_item": {"format": post.format, "pillar": "Campagne"},
         }
@@ -547,4 +569,16 @@ def analytics_summary(user: User = Depends(get_current_user), db: Session = Depe
             }
             for m in memories[:10]
         ],
+    }
+
+
+@router.get("/config-status")
+def config_status(user: User = Depends(get_current_user)):
+    """Indique au frontend si un LLM reel (ex. Groq) et quel moteur visuel sont configures."""
+    provider = settings.llm_provider.lower()
+    llm_ok = bool(settings.llm_api_key) or provider == "ollama"
+    return {
+        "llm_configured": llm_ok,
+        "llm_provider": provider if llm_ok else "demo",
+        "image_provider": settings.image_provider,
     }
