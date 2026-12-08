@@ -11,11 +11,15 @@ export default defineConfig({
       "/api": {
         target: BACKEND_TARGET,
         changeOrigin: true,
+        timeout: 600000,
+        proxyTimeout: 600000,
         rewrite: (path) => path.replace(/^\/api/, ""),
       },
       "/media": {
         target: BACKEND_TARGET,
         changeOrigin: true,
+        timeout: 600000,
+        proxyTimeout: 600000,
       },
     },
   },

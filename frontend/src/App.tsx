@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import {
+  bulkApproveAndSchedule,
   connectSocialAccount,
   createCampaign,
   deleteSocialAccount,
@@ -25,8 +26,10 @@ import {
   getStoredToken,
   publishPost,
   runCampaignWorkflow,
+  runDueScheduler,
   setStoredToken,
   submitDecision,
+  uploadPostMedia,
 } from "./api";
 import { AnalyticsPanel } from "./components/AnalyticsPanel";
 import { AuthScreen } from "./components/AuthScreen";
@@ -59,20 +62,28 @@ export function App() {
 
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [selectedCampaignId, setSelectedCampaignId] = useState("");
-  const [newName, setNewName] = useState("Lancement Gamme Ete");
-  const [newGoal, setNewGoal] = useState("Promouvoir notre serum bio eclat et engager l'audience");
+  const [newName, setNewName] = useState("Lancement Serum Botanique Eclat");
+  const [newGoal, setNewGoal] = useState(
+    "Faire decouvrir notre Serum Vitamine C & Figuier de Barbarie bio et generer des commandes en ligne"
+  );
 
   const [businessDesc, setBusinessDesc] = useState(
-    "Atelier Naturel fabrique des cosmetiques bio a base d'actifs botaniques pour les 25-45 ans."
+    "Atelier Naturel (secteur : cosmetiques bio & clean beauty artisanale) formule en petits lots des soins visage vegan a base d'huile de figuier de Barbarie, d'aloe vera frais et d'extraits botaniques presses a froid. Produits phares : Serum Eclat 30ml (65 TND), Creme Hydratante Olive & Neroli (52 TND) et Huile Demaquillante Douce (44 TND). Cible : femmes et hommes de 25-45 ans attentifs a la composition naturelle, sans parabenes ni silicones, avec livraison 48h. Ton : chaleureux, transparent, expert et inspirant en francais. Identite visuelle : palette vert sauge #2D6A4F, beige travertin #F4EFE6 et vert doux #D8F3DC, style editorial lumineux minimaliste. Regles strictes : aucune promesse medicale ni guerison miracle."
   );
-  const [platform, setPlatform] = useState<"instagram" | "facebook">("instagram");
+  const [platformScope, setPlatformScope] = useState<"facebook" | "instagram" | "both">("facebook");
   const [postFormat, setPostFormat] = useState<"image" | "carrousel" | "reel" | "video" | "story">("image");
   const [imageProvider, setImageProvider] = useState("pollinations");
   const [demoMode, setDemoMode] = useState(true);
   const [llmLabel, setLlmLabel] = useState("demo");
+  const [metaMockMode, setMetaMockMode] = useState(false);
 
   const [postsPerWeek, setPostsPerWeek] = useState(3);
   const [weeks, setWeeks] = useState(1);
+  const [planMode, setPlanMode] = useState<"weekly" | "single">("weekly");
+  const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [imageCount, setImageCount] = useState(2);
+  const [videoCount, setVideoCount] = useState(1);
+  const [carouselCount, setCarouselCount] = useState(0);
 
   const [brandProfile, setBrandProfile] = useState<BrandProfile>({});
   const [contentPlan, setContentPlan] = useState<ContentPlan | null>(null);
@@ -112,6 +123,7 @@ export function App() {
     setAnalyticsSummary(summary);
     setLlmLabel(cfg.llm_provider);
     setDemoMode(!cfg.llm_configured);
+    setMetaMockMode(Boolean(cfg.meta_mock_mode));
     if (cfg.image_provider) setImageProvider(cfg.image_provider);
     if (campList.length > 0) {
       setSelectedCampaignId((prev) => prev || campList[0].id);
@@ -164,42 +176,74 @@ export function App() {
 
   async function handleRunWorkflow(e: FormEvent) {
     e.preventDefault();
-    if (!selectedCampaignId) {
-      setError("Creez ou selectionnez d'abord une campagne.");
+    const isWeekly = planMode === "weekly";
+    const totalWeekly = Math.max(0, imageCount) + Math.max(0, videoCount) + Math.max(0, carouselCount);
+    if (isWeekly && totalWeekly === 0) {
+      setError("Choisissez au moins 1 publication (image, video ou carrousel) pour la semaine.");
       return;
     }
+
     setError("");
     setNotice("");
     setBusy(true);
     setStage("running_pre");
     try {
-      const res = await runCampaignWorkflow(selectedCampaignId, {
+      let targetCampaignId = selectedCampaignId;
+      if (!targetCampaignId) {
+        const created = await createCampaign(
+          newName.trim() || "Nouvelle Campagne",
+          newGoal.trim() || businessDesc.slice(0, 120)
+        );
+        setCampaigns((prev) => [created, ...prev]);
+        setSelectedCampaignId(created.id);
+        targetCampaignId = created.id;
+      }
+
+      const primaryPlat: "facebook" | "instagram" =
+        platformScope === "instagram" ? "instagram" : "facebook";
+      const platformsList: Array<"facebook" | "instagram"> =
+        platformScope === "both" ? ["facebook", "instagram"] : [primaryPlat];
+
+      const res = await runCampaignWorkflow(targetCampaignId, {
         business_description: businessDesc,
-        platform,
+        platform: primaryPlat,
+        platforms: platformsList,
         post_format: postFormat,
         image_provider: imageProvider,
-        posts_per_week: Number(postsPerWeek) || 3,
+        posts_per_week: isWeekly ? totalWeekly : Number(postsPerWeek) || 3,
         weeks: Number(weeks) || 1,
+        start_date: startDate,
+        image_count: isWeekly ? Math.max(0, imageCount) : 0,
+        carousel_count: isWeekly ? Math.max(0, carouselCount) : 0,
+        video_count: isWeekly ? Math.max(0, videoCount) : 0,
         demo_mode: demoMode,
       });
-      setCurrentPost(res.post);
+      const generatedPosts = res.posts && res.posts.length > 0 ? res.posts : [res.post];
+      setCurrentPost(generatedPosts[0]);
       setCurrentDraft({
-        platform: res.post.platform,
-        format: res.post.format,
-        title: res.post.title,
-        caption: res.post.caption,
-        cta: res.post.cta,
-        hashtags: res.post.hashtags,
+        platform: generatedPosts[0].platform,
+        format: generatedPosts[0].format,
+        title: generatedPosts[0].title,
+        caption: generatedPosts[0].caption,
+        cta: generatedPosts[0].cta,
+        hashtags: generatedPosts[0].hashtags,
       });
       setVisualAsset(res.visual_asset);
-      setQualityReport(res.post.quality_report || null);
+      setQualityReport(generatedPosts[0].quality_report || null);
       setContentPlan(res.content_plan);
       setPublication(null);
       setAnalytics(null);
       setRecommendations(null);
       setStage("awaiting_human");
-      setNotice("Agents 1 a 7 termines ! Le post attend votre validation humaine.");
-      setActiveTab("validation");
+      if (generatedPosts.length > 1) {
+        setNotice(
+          `Tout a ete genere ensemble (${generatedPosts.length} posts) ! Vous pouvez tout valider & programmer en 1 clic.`
+        );
+        setActiveTab("calendar");
+      } else {
+        setNotice("Agents 1 a 7 termines ! Le post attend votre validation humaine.");
+        setActiveTab("validation");
+      }
       await loadWorkspace();
     } catch (err) {
       setStage("idle");
@@ -266,7 +310,8 @@ export function App() {
   async function handleDecision(
     decision: "approve" | "revision" | "reject",
     comment: string,
-    target: "content" | "visual" | "both" = "content"
+    target: "content" | "visual" | "both" = "content",
+    targetPlatforms?: Array<"facebook" | "instagram">
   ) {
     if (!currentPost) return;
     setError("");
@@ -280,14 +325,25 @@ export function App() {
       setCurrentPost(decided);
 
       if (decision === "approve") {
-        const pubRes = await publishPost(decided.id, [decided.platform]);
+        const platformsToSend =
+          targetPlatforms && targetPlatforms.length > 0 ? targetPlatforms : [decided.platform];
+        const pubRes = await publishPost(decided.id, platformsToSend);
         setCurrentPost(pubRes.post);
         setPublication(pubRes.publication_results);
         setAnalytics(pubRes.analytics_report);
         setRecommendations(pubRes.recommendations);
-        setStage("completed");
-        setNotice("Post approuve, publie (Agents 8 → 10) et memoire de marque mise a jour !");
-        setActiveTab("analytics");
+        const results = pubRes.publication_results?.results || [];
+        const failed = results.filter((r) => r.status === "failed");
+        const publishedOk = results.some((r) => r.status === "published");
+        if (publishedOk && failed.length === 0) {
+          setStage("completed");
+          setNotice("Post approuve et publie reellement (Agents 8 → 10) !");
+          setActiveTab("analytics");
+        } else {
+          setStage("awaiting_human");
+          const errMsg = failed.map((f) => `${f.platform}: ${f.error || "echec"}`).join(" | ");
+          setError(`Echec de publication Meta : ${errMsg || "verifiez vos permissions Meta."}`);
+        }
       } else if (decision === "revision") {
         if (decided.quality_report) setQualityReport(decided.quality_report);
         setVisualAsset(null);
@@ -300,6 +356,165 @@ export function App() {
       await loadWorkspace();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erreur lors de la validation");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUploadMedia(file: File) {
+    if (!currentPost) return;
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const updated = await uploadPostMedia(currentPost.id, file);
+      setCurrentPost(updated);
+      setVisualAsset(null);
+      setNotice(
+        `Media importe (${updated.format || "video"}) sur '${updated.title}'. Pret pour validation et publication sur Facebook / Instagram.`
+      );
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur lors de l'import du media");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSchedulePostFromValidation(scheduledAtIso: string, comment: string) {
+    if (!currentPost) return;
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const decided = await submitDecision(currentPost.id, {
+        decision: "approve",
+        comment: comment || "Approuve et programme dans le calendrier",
+        schedule: true,
+        scheduled_at: scheduledAtIso,
+      });
+      setCurrentPost(decided);
+      setNotice("Post approuve et programme dans le calendrier ! Il sera publie automatiquement a l'heure prevue.");
+      setActiveTab("calendar");
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur lors de la programmation");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUpdateSchedule(postId: string, scheduledAtIso: string) {
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const updated = await editPost(postId, { scheduled_at: scheduledAtIso });
+      if (currentPost?.id === postId) setCurrentPost(updated);
+      setNotice("Date de publication mise a jour dans le calendrier.");
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur lors de la mise a jour de la date");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleApproveSchedule(postId: string, scheduledAtIso: string) {
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const updated = await submitDecision(postId, {
+        decision: "approve",
+        comment: "Valide et programme depuis le calendrier",
+        schedule: true,
+        scheduled_at: scheduledAtIso,
+      });
+      if (currentPost?.id === postId) setCurrentPost(updated);
+      setNotice("Post valide et programme pour publication automatique !");
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur lors de la programmation");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePublishFromCalendar(postId: string) {
+    const targetPost = posts.find((p) => p.id === postId);
+    setError("");
+    setNotice("");
+    setBusy(true);
+    setStage("running_post");
+    try {
+      const pubRes = await publishPost(postId, targetPost ? [targetPost.platform] : undefined);
+      setCurrentPost(pubRes.post);
+      setPublication(pubRes.publication_results);
+      setAnalytics(pubRes.analytics_report);
+      setRecommendations(pubRes.recommendations);
+      const results = pubRes.publication_results?.results || [];
+      const failed = results.filter((r) => r.status === "failed");
+      const publishedOk = results.some((r) => r.status === "published");
+      if (publishedOk && failed.length === 0) {
+        setStage("completed");
+        setNotice(`Post publie reellement sur ${pubRes.post.platform} (Agents 8 → 10) !`);
+      } else {
+        setStage("awaiting_human");
+        const errMsg = failed.map((f) => `${f.platform}: ${f.error || "echec"}`).join(" | ");
+        setError(`Echec de publication sur ${pubRes.post.platform} : ${errMsg || "verifiez votre token/permissions."}`);
+      }
+      await loadWorkspace();
+    } catch (err) {
+      setStage("awaiting_human");
+      setError(err instanceof Error ? err.message : "Erreur lors de la publication");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRunDueScheduler() {
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const res = await runDueScheduler();
+      if (res.published_count > 0) {
+        setNotice(`${res.published_count} post(s) programme(s) publie(s) automatiquement !`);
+      } else {
+        setNotice("Aucun post programme n'est encore arrive a echeance.");
+      }
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur du planificateur automatique");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleBulkApproveSchedule(
+    campaignId: string,
+    schedules?: Record<string, string>
+  ) {
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const updatedList = await bulkApproveAndSchedule(campaignId, {
+        comment: "Plan hebdomadaire valide et programme ensemble",
+        schedules,
+      });
+      if (updatedList.length > 0 && currentPost) {
+        const refreshed = updatedList.find((u) => u.id === currentPost.id);
+        if (refreshed) setCurrentPost(refreshed);
+      }
+      setNotice(
+        `${updatedList.length} post(s) approuve(s) et programme(s) dans le calendrier ! Publication automatique a la date prevue.`
+      );
+      setActiveTab("calendar");
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur lors de la programmation groupee");
     } finally {
       setBusy(false);
     }
@@ -452,13 +667,12 @@ export function App() {
               <h2 style={{ marginTop: 0 }}>2. Lancer le workflow LangGraph (Agents 1 → 7)</h2>
               <form onSubmit={handleRunWorkflow}>
                 <div className="field">
-                  <label>Campagne cible</label>
+                  <label>Campagne cible (optionnel : laisse sur automatique pour tout generer en 1 clic)</label>
                   <select
                     value={selectedCampaignId}
                     onChange={(e) => setSelectedCampaignId(e.target.value)}
-                    required
                   >
-                    <option value="">-- Selectionner une campagne --</option>
+                    <option value="">-- Creer automatiquement avec le nom/objectif ci-contre --</option>
                     {campaigns.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name} ({c.status})
@@ -470,7 +684,7 @@ export function App() {
                 <div className="field">
                   <label>Description de l&apos;entreprise</label>
                   <textarea
-                    rows={3}
+                    rows={5}
                     required
                     minLength={5}
                     value={businessDesc}
@@ -478,39 +692,122 @@ export function App() {
                   />
                 </div>
 
+                <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+                  <button
+                    type="button"
+                    className={`btn ${planMode === "weekly" ? "btn-primary" : "btn-ghost"}`}
+                    onClick={() => setPlanMode("weekly")}
+                  >
+                    Plan complet semaine (multi-posts)
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${planMode === "single" ? "btn-primary" : "btn-ghost"}`}
+                    onClick={() => setPlanMode("single")}
+                  >
+                    Post unique
+                  </button>
+                </div>
+
                 <div className="grid-2">
                   <div className="field">
                     <label>Plateforme cible</label>
                     <select
-                      value={platform}
-                      onChange={(e) => setPlatform(e.target.value as "instagram" | "facebook")}
+                      value={platformScope}
+                      onChange={(e) =>
+                        setPlatformScope(e.target.value as "facebook" | "instagram" | "both")
+                      }
                     >
-                      <option value="instagram">Instagram</option>
                       <option value="facebook">Facebook</option>
+                      <option value="instagram">Instagram</option>
+                      <option value="both">Facebook + Instagram (Les deux ensemble)</option>
                     </select>
                   </div>
                   <div className="field">
-                    <label>Format du contenu</label>
-                    <select
-                      value={postFormat}
-                      onChange={(e) =>
-                        setPostFormat(e.target.value as "image" | "carrousel" | "reel" | "video" | "story")
-                      }
-                    >
-                      <option value="image">Post Image (1:1)</option>
-                      <option value="carrousel">Carrousel (4:5)</option>
-                      <option value="reel">Video Reel MP4 (9:16)</option>
-                      <option value="video">Video MP4 (16:9 / 1:1)</option>
-                      <option value="story">Story Video MP4 (9:16)</option>
-                    </select>
+                    <label>Date de debut du calendrier</label>
+                    <input
+                      type="date"
+                      value={startDate}
+                      onChange={(e) => setStartDate(e.target.value)}
+                    />
                   </div>
                 </div>
 
-                <div className="grid-3">
+                {planMode === "weekly" ? (
+                  <div className="kpi-box" style={{ background: "#f8fafc", marginBottom: 14 }}>
+                    <div style={{ fontWeight: 600, marginBottom: 8 }}>
+                      Repartition des formats ({imageCount + videoCount + carouselCount} post(s) sur {weeks} semaine(s))
+                    </div>
+                    <div className="grid-3">
+                      <div className="field" style={{ marginBottom: 0 }}>
+                        <label>Nombre d&apos;Images</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={7}
+                          value={imageCount}
+                          onChange={(e) => setImageCount(Number(e.target.value))}
+                        />
+                      </div>
+                      <div className="field" style={{ marginBottom: 0 }}>
+                        <label>Nombre de Videos MP4</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={7}
+                          value={videoCount}
+                          onChange={(e) => setVideoCount(Number(e.target.value))}
+                        />
+                      </div>
+                      <div className="field" style={{ marginBottom: 0 }}>
+                        <label>Carrousels</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={7}
+                          value={carouselCount}
+                          onChange={(e) => setCarouselCount(Number(e.target.value))}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid-2">
+                    <div className="field">
+                      <label>Format du contenu</label>
+                      <select
+                        value={postFormat}
+                        onChange={(e) =>
+                          setPostFormat(e.target.value as "image" | "carrousel" | "reel" | "video" | "story")
+                        }
+                      >
+                        <option value="image">Post Image (1:1)</option>
+                        <option value="carrousel">Carrousel (4:5)</option>
+                        <option value="reel">Video Reel MP4 (9:16)</option>
+                        <option value="video">Video MP4 (16:9 / 1:1)</option>
+                        <option value="story">Story Video MP4 (9:16)</option>
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Posts / semaine</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={14}
+                        value={postsPerWeek}
+                        onChange={(e) => setPostsPerWeek(Number(e.target.value))}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid-2">
                   <div className="field">
                     <label>Moteur visuel</label>
                     <select value={imageProvider} onChange={(e) => setImageProvider(e.target.value)}>
                       <option value="pollinations">Pollinations FLUX (Gratuit)</option>
+                      <option value="creatomate">Creatomate Pro (Videos &amp; Motion Design)</option>
+                      <option value="comfyui">ComfyUI Kaggle / Colab GPU (Images &amp; Videos IA)</option>
                       <option value="local">Studio Editorial Local</option>
                       <option value="together">Together FLUX.1-schnell</option>
                       <option value="fal">fal.ai FLUX Pro / Video (credits requis)</option>
@@ -519,17 +816,7 @@ export function App() {
                     </select>
                   </div>
                   <div className="field">
-                    <label>Posts / semaine</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={14}
-                      value={postsPerWeek}
-                      onChange={(e) => setPostsPerWeek(Number(e.target.value))}
-                    />
-                  </div>
-                  <div className="field">
-                    <label>Semaines</label>
+                    <label>Nombre de semaines</label>
                     <input
                       type="number"
                       min={1}
@@ -547,9 +834,11 @@ export function App() {
                   </span>
                 </label>
 
-                <button type="submit" className="btn btn-primary" disabled={busy || !selectedCampaignId}>
+                <button type="submit" className="btn btn-primary" disabled={busy}>
                   <Play size={16} />
-                  {busy ? "Execution des 7 agents IA en cours..." : "Generer et soumettre a validation"}
+                  {busy
+                    ? "Generation complete de tous les posts et visuels en cours..."
+                    : "Tout generer ensemble (Textes + Visuels + Calendrier)"}
                 </button>
               </form>
 
@@ -589,16 +878,54 @@ export function App() {
         {activeTab === "validation" && (
           <ValidationPanel
             post={currentPost}
+            campaignPosts={
+              currentPost
+                ? posts
+                    .filter((p) => p.campaign_id === currentPost.campaign_id)
+                    .sort((a, b) =>
+                      (a.scheduled_at || a.created_at || "").localeCompare(
+                        b.scheduled_at || b.created_at || ""
+                      )
+                    )
+                : []
+            }
             draft={currentDraft}
             visualAsset={visualAsset}
             qualityReport={qualityReport}
             busy={busy}
+            onSelectPost={(p) => {
+              setCurrentPost(p);
+              setCurrentDraft(null);
+              setVisualAsset(null);
+              setQualityReport(p.quality_report || null);
+            }}
+            onBulkApproveSchedule={(cid) => handleBulkApproveSchedule(cid)}
+            onUploadMedia={handleUploadMedia}
             onSaveEdit={handleSaveEdit}
             onDecision={handleDecision}
+            onSchedulePost={handleSchedulePostFromValidation}
           />
         )}
 
-        {activeTab === "calendar" && <CalendarPanel plan={contentPlan} />}
+        {activeTab === "calendar" && (
+          <CalendarPanel
+            plan={contentPlan}
+            posts={posts}
+            busy={busy}
+            onUpdateSchedule={handleUpdateSchedule}
+            onApproveSchedule={handleApproveSchedule}
+            onBulkApproveSchedule={handleBulkApproveSchedule}
+            onPublishNow={handlePublishFromCalendar}
+            onRunDueScheduler={handleRunDueScheduler}
+            onSelectPost={(p) => {
+              setCurrentPost(p);
+              setCurrentDraft(null);
+              setVisualAsset(null);
+              setQualityReport(p.quality_report || null);
+              setActiveTab("validation");
+            }}
+          />
+        )}
 
         {activeTab === "analytics" && (
           <AnalyticsPanel
@@ -613,6 +940,8 @@ export function App() {
           <SocialAccountsPanel
             accounts={socialAccounts}
             busy={busy}
+            metaMockMode={metaMockMode}
+            onRefreshWorkspace={loadWorkspace}
             onConnect={handleConnectSocial}
             onDelete={handleDeleteSocial}
           />

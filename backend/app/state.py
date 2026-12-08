@@ -37,6 +37,9 @@ class PostState(TypedDict, total=False):
     scheduled_at: str
     image_provider: str      # optionnel : local | pollinations | openai | gemini
     requested_format: str    # optionnel : image | carrousel | reel | video | story
+    format_plan: list[str]   # optionnel : ex. ["image", "video", "image"]
+    skip_llm_prompt: bool    # optionnel : reutilise visual_prompt_hint sans appel LLM extra
+    fast_quality_audit: bool # optionnel : audit deterministe rapide sur lots multi-posts
 
     # Validation humaine
     approval_status: str     # "approved", "edited", "revision", "rejected"

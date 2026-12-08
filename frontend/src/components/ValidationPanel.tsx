@@ -1,14 +1,18 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, Edit3, Film, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
+import { CalendarDays, CheckCircle2, Edit3, Film, RefreshCw, ShieldAlert, Upload, XCircle } from "lucide-react";
 import { resolveMediaUrl } from "../api";
 import type { PostDraft, PostRecord, QualityReport, VisualAsset } from "../types";
 
 interface ValidationPanelProps {
   post: PostRecord | null;
+  campaignPosts?: PostRecord[];
   draft: PostDraft | null;
   visualAsset: VisualAsset | null;
   qualityReport: QualityReport | null;
   busy: boolean;
+  onSelectPost?: (post: PostRecord) => void;
+  onBulkApproveSchedule?: (campaignId: string) => Promise<void>;
+  onUploadMedia?: (file: File) => Promise<void>;
   onSaveEdit: (payload: {
     title: string;
     caption: string;
@@ -18,18 +22,35 @@ interface ValidationPanelProps {
   onDecision: (
     decision: "approve" | "revision" | "reject",
     comment: string,
-    target?: "content" | "visual" | "both"
+    target?: "content" | "visual" | "both",
+    targetPlatforms?: Array<"facebook" | "instagram">
   ) => Promise<void>;
+  onSchedulePost?: (scheduledAtIso: string, comment: string) => Promise<void>;
+}
+
+function toLocalInputValue(raw?: string | null): string {
+  const src = raw || new Date(Date.now() + 3600_000).toISOString();
+  const normalized =
+    src.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(src) ? src : `${src}Z`;
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export function ValidationPanel({
   post,
+  campaignPosts = [],
   draft,
   visualAsset,
   qualityReport,
   busy,
+  onSelectPost,
+  onBulkApproveSchedule,
+  onUploadMedia,
   onSaveEdit,
   onDecision,
+  onSchedulePost,
 }: ValidationPanelProps) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
@@ -38,6 +59,9 @@ export function ValidationPanel({
   const [hashtagsText, setHashtagsText] = useState("");
   const [comment, setComment] = useState("");
   const [revisionTarget, setRevisionTarget] = useState<"content" | "visual" | "both">("content");
+  const [scheduleInput, setScheduleInput] = useState("");
+  const [pubFacebook, setPubFacebook] = useState(true);
+  const [pubInstagram, setPubInstagram] = useState(false);
 
   useEffect(() => {
     setTitle(post?.title || draft?.title || "");
@@ -45,8 +69,12 @@ export function ValidationPanel({
     setCta(post?.cta || draft?.cta || "");
     const tags = post?.hashtags || draft?.hashtags || [];
     setHashtagsText(tags.join(" "));
+    setScheduleInput(toLocalInputValue(post?.scheduled_at));
+    const plat = post?.platform || draft?.platform || "facebook";
+    setPubFacebook(plat === "facebook");
+    setPubInstagram(plat === "instagram");
     setEditing(false);
-  }, [post?.id, post?.version, draft?.title]);
+  }, [post?.id, post?.version, post?.scheduled_at, post?.platform, draft?.title]);
 
   if (!post && !draft) {
     return (
@@ -99,6 +127,52 @@ export function ValidationPanel({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      {campaignPosts.length > 1 && post && onSelectPost && (
+        <div className="card" style={{ padding: "14px 18px" }}>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 10,
+              flexWrap: "wrap",
+              marginBottom: 10,
+            }}
+          >
+            <strong>Posts de la campagne generes ensemble ({campaignPosts.length})</strong>
+            {onBulkApproveSchedule &&
+              campaignPosts.some((p) => p.status === "in_review" || p.status === "approved") && (
+                <button
+                  type="button"
+                  className="btn btn-success"
+                  disabled={busy}
+                  onClick={() => onBulkApproveSchedule(post.campaign_id)}
+                >
+                  <CheckCircle2 size={15} />
+                  Tout valider &amp; programmer dans le calendrier
+                </button>
+              )}
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {campaignPosts.map((cp, idx) => (
+              <button
+                key={cp.id}
+                type="button"
+                className={`btn ${cp.id === post.id ? "btn-primary" : "btn-ghost"}`}
+                onClick={() => onSelectPost(cp)}
+              >
+                <span>
+                  #{idx + 1} · {cp.platform} ({cp.format || "image"})
+                  {cp.scheduled_at ? ` · ${cp.scheduled_at.slice(0, 10)}` : ""}
+                </span>
+                <span className="badge badge-human" style={{ marginLeft: 4 }}>
+                  {cp.status}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="grid-2">
         <div className="card">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
@@ -232,7 +306,7 @@ export function ValidationPanel({
               )
             )}
 
-            {visualAsset ? (
+            {visualAsset && (
               <>
                 <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
                   <span className="badge badge-emna">Ratio {visualAsset.aspect_ratio || "1:1"}</span>
@@ -258,13 +332,34 @@ export function ValidationPanel({
                   </p>
                 )}
               </>
-            ) : (
-              !imageSrc &&
-              !videoSrc && (
-                <p style={{ color: "var(--muted)", margin: 0 }}>
-                  Visuel genere lors de l&apos;execution du workflow.
-                </p>
-              )
+            )}
+            {!imageSrc && !videoSrc && !visualAsset && (
+              <p style={{ color: "var(--muted)", margin: "0 0 10px 0" }}>
+                Visuel genere lors de l&apos;execution du workflow.
+              </p>
+            )}
+
+            {post && onUploadMedia && (
+              <div style={{ marginTop: 10 }}>
+                <label
+                  className="btn btn-ghost"
+                  style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}
+                >
+                  <Upload size={15} />
+                  Importer ma video MP4 / image (Facebook &amp; Instagram)
+                  <input
+                    type="file"
+                    accept="video/mp4,video/quicktime,video/webm,image/*"
+                    style={{ display: "none" }}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void onUploadMedia(f);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              </div>
             )}
           </div>
 
@@ -336,16 +431,64 @@ export function ValidationPanel({
             </div>
           </div>
 
+          <div className="field" style={{ marginTop: 6 }}>
+            <label>Date de publication souhaitee dans le calendrier</label>
+            <input
+              type="datetime-local"
+              value={scheduleInput}
+              onChange={(e) => setScheduleInput(e.target.value)}
+            />
+          </div>
+
+          <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap", margin: "10px 0" }}>
+            <strong style={{ fontSize: "0.88rem" }}>Publier sur :</strong>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.88rem" }}>
+              <input
+                type="checkbox"
+                checked={pubFacebook}
+                onChange={(e) => setPubFacebook(e.target.checked)}
+              />
+              Facebook (image, texte &amp; video MP4)
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.88rem" }}>
+              <input
+                type="checkbox"
+                checked={pubInstagram}
+                onChange={(e) => setPubInstagram(e.target.checked)}
+              />
+              Instagram
+            </label>
+          </div>
+
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 8 }}>
             <button
               type="button"
               className="btn btn-success"
-              disabled={busy}
-              onClick={() => onDecision("approve", comment)}
+              disabled={busy || (!pubFacebook && !pubInstagram)}
+              onClick={() => {
+                const targets: Array<"facebook" | "instagram"> = [];
+                if (pubFacebook) targets.push("facebook");
+                if (pubInstagram) targets.push("instagram");
+                void onDecision("approve", comment, undefined, targets);
+              }}
             >
               <CheckCircle2 size={16} />
-              Approuver &amp; Publier (Agents 8 → 10)
+              Approuver &amp; Publier maintenant (Agents 8 → 10)
             </button>
+            {onSchedulePost && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || !scheduleInput}
+                onClick={() => {
+                  const iso = new Date(scheduleInput).toISOString();
+                  onSchedulePost(iso, comment);
+                }}
+              >
+                <CalendarDays size={16} />
+                Approuver &amp; Programmer dans le calendrier
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-warn"

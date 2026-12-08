@@ -1,5 +1,6 @@
 """Routes de validation humaine (Human-in-the-Loop) : Approve, Edit, Request Revision, Reject."""
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -21,6 +22,13 @@ class DecisionIn(BaseModel):
     comment: str = ""
     target: Literal["content", "visual", "both"] = "content"
     edited_draft: PostEditIn | None = None
+    schedule: bool = False
+    scheduled_at: datetime | None = None
+
+
+class BulkApproveScheduleIn(BaseModel):
+    comment: str = "Plan hebdomadaire valide et programme"
+    schedules: dict[str, datetime] | None = None
 
 
 @router.post("/posts/{post_id}/decide", response_model=PostOut)
@@ -36,7 +44,27 @@ def decide_on_post(
         raise HTTPException(404, "Publication introuvable")
 
     if body.decision == "approve":
-        post.status = "approved"
+        if body.scheduled_at is not None:
+            post.scheduled_at = (
+                body.scheduled_at.replace(tzinfo=timezone.utc)
+                if body.scheduled_at.tzinfo is None
+                else body.scheduled_at.astimezone(timezone.utc)
+            )
+        if body.schedule:
+            if post.scheduled_at is None:
+                raise HTTPException(
+                    400,
+                    "Veuillez definir une date de publication (scheduled_at) pour programmer ce post.",
+                )
+            post.status = "scheduled"
+            notif_msg = (
+                f"Post '{post.title[:50]}' approuve et programme pour le "
+                f"{post.scheduled_at.strftime('%Y-%m-%d %H:%M UTC')}."
+            )
+        else:
+            post.status = "approved"
+            notif_msg = f"Post '{post.title[:60]}' approuve (v{post.version})."
+
         db.add(
             Approval(
                 tenant_id=user.tenant_id,
@@ -51,7 +79,7 @@ def decide_on_post(
             Notification(
                 tenant_id=user.tenant_id,
                 user_id=user.id,
-                message=f"Post '{post.title[:60]}' approuve (v{post.version}).",
+                message=notif_msg,
             )
         )
         db.commit()
@@ -158,6 +186,64 @@ def decide_on_post(
     db.commit()
     db.refresh(post)
     return serialize_post(db, post)
+
+
+@router.post("/campaigns/{campaign_id}/approve-schedule-all", response_model=list[PostOut])
+def approve_and_schedule_campaign_posts(
+    campaign_id: uuid.UUID,
+    body: BulkApproveScheduleIn,
+    user: User = Depends(require_roles("admin", "approver", "editor")),
+    db: Session = Depends(get_db),
+):
+    """Approuve et programme ensemble tous les posts en attente d'une campagne."""
+    posts = db.scalars(
+        select(Post)
+        .where(
+            Post.campaign_id == campaign_id,
+            Post.tenant_id == user.tenant_id,
+            Post.status.in_(["in_review", "approved", "scheduled"]),
+        )
+        .order_by(Post.scheduled_at.asc(), Post.created_at.asc())
+    ).all()
+    if not posts:
+        raise HTTPException(404, "Aucun post en attente ou programmable trouve pour cette campagne")
+
+    schedules = body.schedules or {}
+    now_utc = datetime.now(timezone.utc)
+    for idx, post in enumerate(posts):
+        custom_dt = schedules.get(str(post.id))
+        if custom_dt is not None:
+            post.scheduled_at = (
+                custom_dt.replace(tzinfo=timezone.utc)
+                if custom_dt.tzinfo is None
+                else custom_dt.astimezone(timezone.utc)
+            )
+        elif post.scheduled_at is None:
+            post.scheduled_at = now_utc + timedelta(hours=idx + 1)
+
+        post.status = "scheduled"
+        db.add(
+            Approval(
+                tenant_id=user.tenant_id,
+                post_id=post.id,
+                user_id=user.id,
+                decision="approve",
+                comment=body.comment,
+                post_version=post.version,
+            )
+        )
+
+    db.add(
+        Notification(
+            tenant_id=user.tenant_id,
+            user_id=user.id,
+            message=f"{len(posts)} publication(s) approuvee(s) et programmee(s) ensemble dans le calendrier.",
+        )
+    )
+    db.commit()
+    for p in posts:
+        db.refresh(p)
+    return [serialize_post(db, p) for p in posts]
 
 
 @router.get("/posts/{post_id}")

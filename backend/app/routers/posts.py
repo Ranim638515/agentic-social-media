@@ -1,12 +1,15 @@
 """Routes multi-tenant pour la gestion et l'edition des posts (avec invalidation d'approbation)."""
+import shutil
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.database import get_db
 from app.deps import get_current_user, require_roles
 from app.models import Approval, Post, PostMedia, Publication, User
@@ -141,19 +144,98 @@ def edit_post(
     if not post:
         raise HTTPException(404, "Publication introuvable")
 
-    changed = False
-    for field in ("title", "caption", "cta", "hashtags", "scheduled_at"):
+    content_changed = False
+    for field in ("title", "caption", "cta", "hashtags"):
         val = getattr(data, field)
         if val is not None and val != getattr(post, field):
             setattr(post, field, val)
-            changed = True
+            content_changed = True
 
-    if changed:
+    schedule_changed = False
+    if data.scheduled_at is not None:
+        new_dt = (
+            data.scheduled_at.replace(tzinfo=timezone.utc)
+            if data.scheduled_at.tzinfo is None
+            else data.scheduled_at.astimezone(timezone.utc)
+        )
+        cur_dt = (
+            post.scheduled_at.replace(tzinfo=timezone.utc)
+            if post.scheduled_at and post.scheduled_at.tzinfo is None
+            else (post.scheduled_at.astimezone(timezone.utc) if post.scheduled_at else None)
+        )
+        if cur_dt != new_dt:
+            post.scheduled_at = new_dt
+            schedule_changed = True
+
+    if content_changed:
         post.version += 1
-        # Toute modification apres approbation invalide l'approbation precedente
+        # Toute modification de contenu apres approbation invalide l'approbation precedente
         if post.status in {"approved", "scheduled", "rejected"}:
             post.status = "in_review"
+
+    if content_changed or schedule_changed:
         db.commit()
         db.refresh(post)
 
+    return serialize_post(db, post)
+
+
+@router.post("/{post_id}/media", response_model=PostOut)
+def upload_post_media(
+    post_id: uuid.UUID,
+    file: UploadFile = File(...),
+    user: User = Depends(require_roles("admin", "editor", "approver")),
+    db: Session = Depends(get_db),
+):
+    """Televerse une video MP4/MOV/WEBM ou une image locale sur un post (pret pour Facebook/Instagram)."""
+    post = db.scalar(select(Post).where(Post.id == post_id, Post.tenant_id == user.tenant_id))
+    if not post:
+        raise HTTPException(404, "Publication introuvable")
+
+    raw_name = (file.filename or "media").strip()
+    ext = Path(raw_name).suffix.lower()
+    video_exts = {".mp4", ".mov", ".m4v", ".webm"}
+    image_exts = {".png", ".jpg", ".jpeg", ".webp"}
+    if ext not in video_exts and ext not in image_exts:
+        raise HTTPException(
+            400,
+            f"Format non supporte '{ext or raw_name}'. Extensions autorisees : MP4, MOV, WEBM, PNG, JPG, WEBP.",
+        )
+
+    media_kind = "video" if ext in video_exts else "image"
+    tenant_dir = Path(settings.media_dir) / str(user.tenant_id)
+    tenant_dir.mkdir(parents=True, exist_ok=True)
+    out_name = f"upload_{uuid.uuid4().hex[:12]}{ext}"
+    out_path = tenant_dir / out_name
+
+    try:
+        with out_path.open("wb") as dest:
+            shutil.copyfileobj(file.file, dest)
+    finally:
+        file.file.close()
+
+    public_path = f"/media/{user.tenant_id}/{out_name}"
+    media_row = db.scalar(
+        select(PostMedia).where(PostMedia.post_id == post.id, PostMedia.tenant_id == user.tenant_id)
+    )
+    if media_row:
+        media_row.file_path = public_path
+        media_row.media_type = media_kind
+    else:
+        db.add(
+            PostMedia(
+                tenant_id=user.tenant_id,
+                post_id=post.id,
+                file_path=public_path,
+                media_type=media_kind,
+            )
+        )
+
+    post.format = "video" if media_kind == "video" else (post.format if post.format in {"image", "carrousel"} else "image")
+    if post.status in {"approved", "scheduled", "rejected"}:
+        post.version += 1
+        post.status = "in_review"
+
+    db.commit()
+    db.refresh(post)
     return serialize_post(db, post)

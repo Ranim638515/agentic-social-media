@@ -154,28 +154,36 @@ def quality_control(state: PostState) -> dict:
 
     det_issues = _deterministic_checks(post_draft, visual_asset, brand_profile)
 
-    user_prompt = (
-        "Profil de marque :\n<<<\n"
-        + json.dumps(brand_profile, ensure_ascii=False, indent=2)
-        + "\n>>>\n\nPublication (post_draft) :\n<<<\n"
-        + json.dumps(post_draft, ensure_ascii=False, indent=2)
-        + "\n>>>\n\nVisuel (visual_asset) :\n<<<\n"
-        + json.dumps(visual_asset, ensure_ascii=False, indent=2)
-        + "\n>>>"
-    )
-    if det_issues:
-        user_prompt += "\n\nAnomalies deterministes deja detectees :\n" + json.dumps(
-            [i.model_dump() for i in det_issues], ensure_ascii=False
+    if state.get("fast_quality_audit"):
+        report = _heuristic_report(det_issues)
+    else:
+        compact_visual = {
+            k: visual_asset.get(k)
+            for k in ("platform", "media_type", "format", "aspect_ratio", "colors_used", "status", "error")
+            if k in visual_asset
+        }
+        user_prompt = (
+            "Profil de marque :\n<<<\n"
+            + json.dumps(brand_profile, ensure_ascii=False, separators=(",", ":"))
+            + "\n>>>\n\nPublication (post_draft) :\n<<<\n"
+            + json.dumps(post_draft, ensure_ascii=False, separators=(",", ":"))
+            + "\n>>>\n\nVisuel (visual_asset) :\n<<<\n"
+            + json.dumps(compact_visual, ensure_ascii=False, separators=(",", ":"))
+            + "\n>>>"
         )
+        if det_issues:
+            user_prompt += "\n\nAnomalies deterministes deja detectees :\n" + json.dumps(
+                [i.model_dump() for i in det_issues], ensure_ascii=False
+            )
 
-    try:
-        report = llm_client.ask_json(SYSTEM, user_prompt, QualityReport)
-    except llm_client.LLMError as exc:
-        # Mode repli deterministe uniquement si aucune cle LLM n'est configuree en demo/local
-        if "est vide dans le fichier .env" in str(exc):
-            report = _heuristic_report(det_issues)
-        else:
-            raise
+        try:
+            report = llm_client.ask_json(SYSTEM, user_prompt, QualityReport)
+        except llm_client.LLMError as exc:
+            # Mode repli deterministe uniquement si aucune cle LLM n'est configuree en demo/local
+            if "est vide dans le fichier .env" in str(exc):
+                report = _heuristic_report(det_issues)
+            else:
+                raise
 
     # Fusionner les anomalies deterministes critiques avec la sortie LLM
     existing_msgs = {i.message for i in report.issues}

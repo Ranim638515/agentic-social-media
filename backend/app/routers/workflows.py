@@ -1,8 +1,8 @@
-"""Routes d'orchestration LangGraph : lancement campagne, publication securisee et analytics."""
+"""Routes d'orchestration LangGraph : lancement campagne (mono ou multi-posts), publication securisee, planificateur et analytics."""
 import json
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from unittest.mock import patch
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,9 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import llm_client
-from app.agents.analytics import analytics
-from app.agents.learning import learning
-from app.agents.publishing import publishing
+from app.agents.strategy import _build_schedule_dates
 from app.config import settings
 from app.database import get_db
 from app.deps import get_current_user, require_roles
@@ -29,13 +27,11 @@ from app.models import (
     Post,
     PostMedia,
     Publication,
-    SocialAccount,
     User,
 )
-from app.checkpointer import SQLAlchemyCheckpointer
 from app.orchestrator import start_workflow
-from app.routers.posts import PostOut, serialize_post
-from app.security import decrypt_token
+from app.routers.posts import serialize_post
+from app.scheduler import execute_post_publication, publish_due_scheduled_posts
 from app.tools.embeddings import compute_text_embedding, cosine_similarity
 
 router = APIRouter(prefix="/workflows", tags=["workflows"])
@@ -44,10 +40,16 @@ router = APIRouter(prefix="/workflows", tags=["workflows"])
 class RunCampaignIn(BaseModel):
     business_description: str = ""
     platform: str = "instagram"
+    platforms: list[str] | None = None
     post_format: str = "image"  # image | carrousel | reel | video | story
     image_provider: str = ""
     posts_per_week: int = 3
     weeks: int = 1
+    start_date: str = ""
+    image_count: int = 0
+    carousel_count: int = 0
+    video_count: int = 0
+    format_plan: list[str] | None = None
     demo_mode: bool = False
 
 
@@ -55,6 +57,59 @@ class PublishPostIn(BaseModel):
     target_platforms: list[str] | None = None
     schedule_async: bool = False
     execute_now: bool = True
+
+
+def _normalize_video_format(platform: str) -> str:
+    return "video" if (platform or "").strip().lower() == "facebook" else "reel"
+
+
+def _build_format_sequence(body: RunCampaignIn, platform_override: str | None = None) -> list[str]:
+    plat = platform_override or body.platform
+    if body.format_plan:
+        cleaned = [f.strip().lower() for f in body.format_plan if f and f.strip()]
+        if cleaned:
+            return cleaned
+
+    img_n = max(0, int(body.image_count or 0))
+    car_n = max(0, int(body.carousel_count or 0))
+    vid_n = max(0, int(body.video_count or 0))
+    total = img_n + car_n + vid_n
+    if total > 0:
+        vid_fmt = _normalize_video_format(plat)
+        if img_n > 1 and vid_n == 1 and car_n == 0:
+            return ["image"] * (img_n - 1) + [vid_fmt] + ["image"]
+        return ["image"] * img_n + ["carrousel"] * car_n + [vid_fmt] * vid_n
+
+    return [body.post_format or "image"]
+
+
+def _parse_slot_datetime(item: dict, fallback_date: str = "") -> datetime | None:
+    raw_date = (item.get("scheduled_date") or fallback_date or "").strip()
+    if not raw_date:
+        return None
+    raw_time = (item.get("recommended_time") or "18:00").strip()
+    try:
+        d = date.fromisoformat(raw_date[:10])
+        hh, mm = 18, 0
+        if ":" in raw_time:
+            parts = raw_time.split(":")
+            hh = max(0, min(23, int(parts[0])))
+            mm = max(0, min(59, int(parts[1])))
+        return datetime(d.year, d.month, d.day, hh, mm, tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def _extract_embedded_json(user_prompt: str) -> dict:
+    import re
+
+    m = re.search(r"<<<\s*(\{.*?\})\s*>>>", user_prompt or "", re.DOTALL)
+    if not m:
+        return {}
+    try:
+        return json.loads(m.group(1))
+    except Exception:
+        return {}
 
 
 def _word_cut(text: str, limit: int) -> str:
@@ -71,13 +126,18 @@ def _demo_llm_context(
     platform: str,
     post_format: str = "image",
     brand_name_hint: str = "",
+    format_plan: list[str] | None = None,
+    schedule_dates: list[str] | None = None,
 ):
-    """Simulateur LLM contextuel adapte dynamiquement a l'entreprise et l'objectif fournis."""
+    """Simulateur LLM contextuel adapte dynamiquement a l'entreprise et au plan hebdomadaire."""
     import re
 
     goal = (campaign_goal or "Developper la notoriete et l'engagement").strip()
     desc = (business_description or "Marque moderne et authentique").strip()
     fmt = post_format or ("carrousel" if platform == "instagram" else "image")
+    plat = platform if platform in {"instagram", "facebook"} else "instagram"
+    plan_formats = format_plan or [fmt]
+    dates_list = schedule_dates or [datetime.now(timezone.utc).date().isoformat()] * len(plan_formats)
 
     hex_colors = re.findall(r"#[0-9A-Fa-f]{6}", desc) or ["#2D6A4F", "#D8F3DC"]
     split_match = re.split(r"\s+(?:est|fabrique|propose|vend|offre|cree|developpe)\b|[,.—–-]", desc, maxsplit=1, flags=re.IGNORECASE)
@@ -89,6 +149,9 @@ def _demo_llm_context(
     )
     headline = _word_cut(goal, 40)
     scene_hint = f"{desc[:140]} — {goal[:90]}"
+
+    pillars_cycle = ["Decouverte", "Coulisses & Savoir-Faire", "Offre & Engagement", "Conseils Pratiques"]
+    times_cycle = ["10:00", "18:00", "12:30", "19:00"]
 
     def fake_complete(system: str, user: str) -> str:
         s_low = system.lower()
@@ -130,56 +193,77 @@ def _demo_llm_context(
                 "sources": [],
             })
         if "'strategy'" in s_low:
+            items = []
+            for idx, item_fmt in enumerate(plan_formats):
+                pillar = pillars_cycle[idx % len(pillars_cycle)]
+                d_str = dates_list[idx] if idx < len(dates_list) else dates_list[-1]
+                t_str = times_cycle[idx % len(times_cycle)]
+                angle_prefix = {
+                    "Decouverte": "Presentation signature",
+                    "Coulisses & Savoir-Faire": "Immersion dans les coulisses",
+                    "Offre & Engagement": "Moment fort & invitation client",
+                    "Conseils Pratiques": "Astuces & usages du quotidien",
+                }.get(pillar, "Approche immersive")
+                items.append({
+                    "slot_index": idx + 1,
+                    "scheduled_date": d_str,
+                    "recommended_time": t_str,
+                    "platform": plat,
+                    "format": item_fmt,
+                    "pillar": pillar,
+                    "topic": f"{pillar} — {goal[:55]}",
+                    "objective": "engagement" if idx % 2 == 0 else "notoriete",
+                    "angle": f"{angle_prefix} ({item_fmt})",
+                    "key_message": desc[:120],
+                    "cta_direction": "Partagez et decouvrez l'offre cette semaine.",
+                    "visual_brief": f"{scene_hint} · Focus {pillar.lower()} ({item_fmt})",
+                })
             return json.dumps({
-                "campaign_summary": f"Plan editorial axe sur : {goal}",
+                "campaign_summary": f"Plan editorial ({len(items)} posts) axe sur : {goal}",
                 "editorial_pillars": ["Decouverte", "Coulisses", "Offre"],
-                "posting_cadence": "3 publications par semaine",
-                "start_date": datetime.now(timezone.utc).date().isoformat(),
-                "posts_per_week": 3,
+                "posting_cadence": f"{len(items)} publications planifiees sur la semaine",
+                "start_date": dates_list[0],
+                "posts_per_week": len(items),
                 "weeks": 1,
-                "items": [
-                    {
-                        "slot_index": 1,
-                        "scheduled_date": datetime.now(timezone.utc).date().isoformat(),
-                        "recommended_time": "18:00",
-                        "platform": platform if platform in {"instagram", "facebook"} else "instagram",
-                        "format": fmt,
-                        "pillar": "Decouverte",
-                        "topic": goal[:70],
-                        "objective": "engagement",
-                        "angle": "Approche immersive et authentique",
-                        "key_message": desc[:120],
-                        "cta_direction": "Enregistrez ce post et decouvrez-en plus en bio.",
-                        "visual_brief": scene_hint,
-                    }
-                ],
+                "items": items,
             })
         if "'content generation'" in s_low:
+            cur = _extract_embedded_json(user)
+            cur_fmt = cur.get("format") or fmt
+            cur_plat = cur.get("platform") or plat
+            cur_pillar = cur.get("pillar") or "Decouverte"
+            cur_slot = cur.get("slot_index") or 1
+            cur_date = cur.get("scheduled_date") or ""
+            slot_headline = _word_cut(f"{inferred_brand} · {cur_pillar} #{cur_slot}", 46)
             return json.dumps({
-                "platform": platform if platform in {"instagram", "facebook"} else "instagram",
-                "format": fmt,
-                "title": headline,
-                "hook": f"Decouvrez l'essentiel signe {inferred_brand}",
-                "caption": f"{desc[:160]}\n\nFocus campagne : {goal}.",
+                "platform": cur_plat if cur_plat in {"instagram", "facebook"} else plat,
+                "format": cur_fmt,
+                "title": slot_headline if len(plan_formats) > 1 else headline,
+                "hook": f"[{cur_pillar}] Decouvrez l'essentiel signe {inferred_brand}",
+                "caption": f"{desc[:150]}\n\nRendez-vous ({cur_date or 'cette semaine'}) : {goal}.",
                 "cta": "Decouvrir maintenant",
-                "hashtags": [f"#{re.sub(r'[^a-zA-Z0-9]', '', inferred_brand) or 'Marque'}", "#Nouveaute", "#Tendance"],
-                "keywords": [inferred_brand.lower(), "nouveaute"],
-                "visual_prompt_hint": scene_hint,
+                "hashtags": [f"#{re.sub(r'[^a-zA-Z0-9]', '', inferred_brand) or 'Marque'}", "#Nouveaute", f"#{cur_fmt.capitalize()}"],
+                "keywords": [inferred_brand.lower(), "nouveaute", cur_pillar.lower()],
+                "visual_prompt_hint": cur.get("visual_brief") or scene_hint,
                 "language": "fr",
                 "seo_notes": [],
             })
         if "'seo optimization'" in s_low:
+            prev = _extract_embedded_json(user)
+            prev_fmt = prev.get("format") or fmt
+            prev_plat = prev.get("platform") or plat
+            prev_title = prev.get("title") or headline
             clean_tag = "#" + (re.sub(r"[^a-zA-Z0-9]", "", inferred_brand) or "Marque")
             return json.dumps({
-                "platform": platform if platform in {"instagram", "facebook"} else "instagram",
-                "format": fmt,
-                "title": headline,
-                "hook": f"L'alliance parfaite entre style et qualite {inferred_brand}",
-                "caption": f"{desc[:160]}\n\nObjectif : {goal}.",
-                "cta": "Enregistrer & decouvrir",
+                "platform": prev_plat if prev_plat in {"instagram", "facebook"} else plat,
+                "format": prev_fmt,
+                "title": prev_title,
+                "hook": prev.get("hook") or f"L'alliance parfaite entre style et qualite {inferred_brand}",
+                "caption": prev.get("caption") or f"{desc[:160]}\n\nObjectif : {goal}.",
+                "cta": "Partager & decouvrir" if prev_plat == "facebook" else "Enregistrer & decouvrir",
                 "hashtags": [clean_tag, "#Nouveaute", "#Qualite", "#Inspiration"],
                 "keywords": [inferred_brand.lower(), "nouveaute", "inspiration"],
-                "visual_prompt_hint": scene_hint,
+                "visual_prompt_hint": prev.get("visual_prompt_hint") or scene_hint,
                 "language": "fr",
                 "seo_notes": ["Mots-cles adaptes a la marque", "CTA optimise pour la plateforme"],
             })
@@ -256,6 +340,65 @@ def _load_relevant_memories(db: Session, tenant_id: uuid.UUID, query_text: str, 
     ]
 
 
+def _save_slot_post(
+    db: Session,
+    *,
+    post_id: uuid.UUID,
+    tenant_id: uuid.UUID,
+    campaign_id: uuid.UUID,
+    user_id: uuid.UUID,
+    slot_item: dict,
+    fallback_platform: str,
+    fallback_format: str,
+    fallback_date: str,
+    fallback_title: str,
+    state: dict,
+) -> Post:
+    draft = state.get("post_draft") or {}
+    visual = state.get("visual_asset") or {}
+    q_report = state.get("quality_report") or {}
+    scheduled_at = _parse_slot_datetime(slot_item, fallback_date)
+
+    post = Post(
+        id=post_id,
+        tenant_id=tenant_id,
+        campaign_id=campaign_id,
+        platform=slot_item.get("platform") or draft.get("platform") or fallback_platform,
+        format=fallback_format or slot_item.get("format") or draft.get("format") or "image",
+        title=draft.get("title") or fallback_title,
+        caption=draft.get("caption") or "",
+        cta=draft.get("cta") or "",
+        hashtags=draft.get("hashtags") or [],
+        quality_report=q_report,
+        scheduled_at=scheduled_at,
+        status="in_review",
+        version=1,
+    )
+    db.add(post)
+    db.flush()
+
+    media_url = visual.get("video_url") or visual.get("image_url")
+    media_kind = visual.get("media_type") or ("video" if post.format in {"video", "reel", "story"} else "image")
+    if media_url:
+        db.add(
+            PostMedia(
+                tenant_id=tenant_id,
+                post_id=post.id,
+                file_path=media_url,
+                media_type=media_kind,
+            )
+        )
+
+    db.add(
+        Notification(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            message=f"Nouveau post ({post.format}) pret pour validation : '{post.title[:50]}'.",
+        )
+    )
+    return post
+
+
 @router.post("/campaigns/{campaign_id}/run")
 def run_campaign_workflow(
     campaign_id: uuid.UUID,
@@ -263,7 +406,7 @@ def run_campaign_workflow(
     user: User = Depends(require_roles("admin", "editor")),
     db: Session = Depends(get_db),
 ):
-    """Lance l'orchestrateur LangGraph jusqu'a l'interruption Human-in-the-Loop."""
+    """Lance l'orchestrateur LangGraph (1 ou plusieurs posts planifies sur la semaine) jusqu'au HITL."""
     campaign = db.scalar(
         select(Campaign).where(Campaign.id == campaign_id, Campaign.tenant_id == user.tenant_id)
     )
@@ -275,24 +418,70 @@ def run_campaign_workflow(
     )
     memories = _load_relevant_memories(db, user.tenant_id, campaign.goal or campaign.name)
 
-    post_id = uuid.uuid4()
-    thread_id = f"post:{post_id}"
+    target_platforms = [
+        p.strip().lower()
+        for p in (body.platforms or [body.platform])
+        if p and p.strip().lower() in {"instagram", "facebook"}
+    ] or ["instagram"]
 
+    weeks_n = max(1, int(body.weeks or 1))
+    if body.start_date.strip():
+        try:
+            start_dt = date.fromisoformat(body.start_date.strip()[:10])
+        except ValueError as exc:
+            raise HTTPException(400, f"start_date invalide '{body.start_date}' (attendu YYYY-MM-DD)") from exc
+    else:
+        start_dt = date.today()
+
+    slot_specs: list[tuple[str, str, str]] = []
+    for plat in target_platforms:
+        plat_formats = _build_format_sequence(body, plat)
+        plat_ppw = (
+            max(1, (len(plat_formats) + weeks_n - 1) // weeks_n)
+            if len(plat_formats) > 1
+            else max(1, int(body.posts_per_week or 3))
+        )
+        plat_dates = _build_schedule_dates(start_dt, plat_ppw, weeks_n)
+        if len(plat_dates) < len(plat_formats):
+            plat_dates = _build_schedule_dates(start_dt, len(plat_formats), 1)
+        for fmt_i, date_i in zip(plat_formats, plat_dates):
+            slot_specs.append((plat, fmt_i, date_i))
+
+    total_slots = len(slot_specs)
+    formats = [s[1] for s in slot_specs]
+    schedule_dates = [s[2] for s in slot_specs]
+    posts_per_week_effective = (
+        max(1, (total_slots + weeks_n - 1) // weeks_n)
+        if total_slots > 1
+        else max(1, int(body.posts_per_week or 3))
+    )
+
+    business_desc = (
+        body.business_description
+        or (profile_row.data.get("value_proposition") if profile_row and profile_row.data else "")
+        or campaign.goal
+        or campaign.name
+    )
+    provider_choice = body.image_provider or settings.image_provider
+
+    first_plat, first_fmt, first_date = slot_specs[0]
+    post_id_1 = uuid.uuid4()
+    thread_id_1 = f"post:{post_id_1}"
     initial_state = {
         "tenant_id": str(user.tenant_id),
         "campaign_id": str(campaign.id),
-        "post_id": str(post_id),
+        "post_id": str(post_id_1),
         "campaign_goal": campaign.goal or campaign.name,
-        "business_description": body.business_description
-        or (profile_row.data.get("value_proposition") if profile_row and profile_row.data else "")
-        or campaign.goal
-        or campaign.name,
-        "posts_per_week": body.posts_per_week,
-        "weeks": body.weeks,
+        "business_description": business_desc,
+        "start_date": start_dt.isoformat(),
+        "posts_per_week": posts_per_week_effective,
+        "weeks": weeks_n,
+        "format_plan": formats,
         "brand_memory": memories,
-        "target_platforms": [body.platform],
-        "image_provider": body.image_provider or settings.image_provider,
-        "requested_format": body.post_format,
+        "target_platforms": [first_plat],
+        "image_provider": provider_choice,
+        "requested_format": first_fmt,
+        "skip_llm_prompt": total_slots > 1,
     }
     if profile_row and profile_row.data:
         initial_state["brand_profile"] = profile_row.data
@@ -300,32 +489,93 @@ def run_campaign_workflow(
     use_demo = body.demo_mode or (
         not settings.llm_api_key and settings.llm_provider.lower() != "ollama"
     )
+    saved_brand = (
+        (profile_row.data or {}).get("brand_name", "")
+        if profile_row and profile_row.data
+        else ""
+    )
+
+    def _run_all_slots():
+        res_1 = start_workflow(thread_id=thread_id_1, initial_state=initial_state)
+        st_1 = res_1["state"]
+
+        raw_plan = dict(st_1.get("content_plan") or {})
+        raw_items = list(raw_plan.get("items") or [])
+        normalized_items: list[dict] = []
+        for idx, (plat_i, fmt_i, date_i) in enumerate(slot_specs):
+            base_item = dict(raw_items[idx]) if idx < len(raw_items) else {
+                "pillar": ["Decouverte", "Coulisses", "Offre", "Conseils"][idx % 4],
+                "topic": f"{campaign.goal or campaign.name} — Publication #{idx + 1}",
+                "objective": "engagement" if idx % 2 == 0 else "notoriete",
+                "angle": f"Publication {fmt_i} planifiee #{idx + 1}",
+                "key_message": business_desc[:120],
+                "cta_direction": "Decouvrir l'offre et partager.",
+                "visual_brief": f"{business_desc[:120]} ({fmt_i})",
+            }
+            base_item["slot_index"] = idx + 1
+            base_item["scheduled_date"] = date_i
+            base_item["recommended_time"] = base_item.get("recommended_time") or "18:00"
+            base_item["platform"] = plat_i
+            base_item["format"] = fmt_i
+            normalized_items.append(base_item)
+
+        normalized_plan = {
+            **raw_plan,
+            "start_date": start_dt.isoformat(),
+            "posts_per_week": posts_per_week_effective,
+            "weeks": weeks_n,
+            "items": normalized_items,
+        }
+
+        slot_outputs = [(post_id_1, normalized_items[0], first_plat, first_fmt, first_date, res_1)]
+
+        for idx in range(1, total_slots):
+            plat_i, fmt_i, date_i = slot_specs[idx]
+            slot_post_id = uuid.uuid4()
+            slot_item = normalized_items[idx]
+            slot_state = {
+                "tenant_id": str(user.tenant_id),
+                "campaign_id": str(campaign.id),
+                "post_id": str(slot_post_id),
+                "campaign_goal": campaign.goal or campaign.name,
+                "business_description": business_desc,
+                "brand_profile": st_1.get("brand_profile") or {},
+                "research_report": st_1.get("research_report") or {},
+                "content_plan": normalized_plan,
+                "current_item": slot_item,
+                "brand_memory": memories,
+                "target_platforms": [plat_i],
+                "image_provider": provider_choice,
+                "requested_format": fmt_i,
+                "skip_llm_prompt": True,
+                "fast_quality_audit": True,
+            }
+            res_i = start_workflow(thread_id=f"post:{slot_post_id}", initial_state=slot_state)
+            slot_outputs.append((slot_post_id, slot_item, plat_i, fmt_i, date_i, res_i))
+
+        return st_1, normalized_plan, slot_outputs
 
     try:
         if use_demo:
-            saved_brand = (
-                (profile_row.data or {}).get("brand_name", "")
-                if profile_row and profile_row.data
-                else ""
-            )
             with _demo_llm_context(
                 campaign.goal or campaign.name,
-                initial_state["business_description"],
-                body.platform,
-                body.post_format,
+                business_desc,
+                first_plat,
+                first_fmt,
                 brand_name_hint=saved_brand,
+                format_plan=formats,
+                schedule_dates=schedule_dates,
             ):
-                res = start_workflow(thread_id=thread_id, initial_state=initial_state)
+                st_1, normalized_plan, slot_outputs = _run_all_slots()
         else:
-            res = start_workflow(thread_id=thread_id, initial_state=initial_state)
+            st_1, normalized_plan, slot_outputs = _run_all_slots()
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Erreur workflow IA : {exc}")
 
-    st = res["state"]
-    if not profile_row and st.get("brand_profile"):
-        bp = st["brand_profile"]
+    if not profile_row and st_1.get("brand_profile"):
+        bp = st_1["brand_profile"]
         db.add(
             BrandProfile(
                 tenant_id=user.tenant_id,
@@ -338,67 +588,49 @@ def run_campaign_workflow(
             )
         )
 
-    if st.get("content_plan"):
-        db.add(
-            ContentPlan(
-                tenant_id=user.tenant_id,
-                campaign_id=campaign.id,
-                plan=st["content_plan"],
-            )
+    db.add(
+        ContentPlan(
+            tenant_id=user.tenant_id,
+            campaign_id=campaign.id,
+            plan=normalized_plan,
         )
-
-    draft = st.get("post_draft") or {}
-    visual = st.get("visual_asset") or {}
-    q_report = st.get("quality_report") or {}
-
-    post = Post(
-        id=post_id,
-        tenant_id=user.tenant_id,
-        campaign_id=campaign.id,
-        platform=draft.get("platform") or body.platform,
-        format=draft.get("format") or "image",
-        title=draft.get("title") or campaign.name,
-        caption=draft.get("caption") or "",
-        cta=draft.get("cta") or "",
-        hashtags=draft.get("hashtags") or [],
-        quality_report=q_report,
-        status="in_review",
-        version=1,
     )
-    db.add(post)
-    db.flush()
 
-    media_url = visual.get("video_url") or visual.get("image_url")
-    media_kind = visual.get("media_type") or "image"
-    if media_url:
-        db.add(
-            PostMedia(
-                tenant_id=user.tenant_id,
-                post_id=post.id,
-                file_path=media_url,
-                media_type=media_kind,
-            )
+    created_posts: list[Post] = []
+    for slot_post_id, slot_item, slot_plat, slot_fmt, slot_date, res_i in slot_outputs:
+        post_obj = _save_slot_post(
+            db,
+            post_id=slot_post_id,
+            tenant_id=user.tenant_id,
+            campaign_id=campaign.id,
+            user_id=user.id,
+            slot_item=slot_item,
+            fallback_platform=slot_plat,
+            fallback_format=slot_fmt,
+            fallback_date=slot_date,
+            fallback_title=campaign.name,
+            state=res_i["state"],
         )
+        created_posts.append(post_obj)
 
     campaign.status = "in_review"
-    db.add(
-        Notification(
-            tenant_id=user.tenant_id,
-            user_id=user.id,
-            message=f"Nouveau post pret pour validation humaine : '{post.title[:60]}'.",
-        )
-    )
     db.commit()
-    db.refresh(post)
+    for p in created_posts:
+        db.refresh(p)
+
+    serialized = [serialize_post(db, p) for p in created_posts]
+    first_res = slot_outputs[0][5]
+    first_visual = (first_res["state"].get("visual_asset") or {})
 
     return {
-        "thread_id": thread_id,
-        "interrupted": res["interrupted"],
-        "next_nodes": res["next_nodes"],
+        "thread_id": thread_id_1,
+        "interrupted": first_res["interrupted"],
+        "next_nodes": first_res["next_nodes"],
         "demo_mode": use_demo,
-        "content_plan": st.get("content_plan") or {},
-        "visual_asset": visual,
-        "post": serialize_post(db, post),
+        "content_plan": normalized_plan,
+        "visual_asset": first_visual,
+        "post": serialized[0],
+        "posts": serialized,
     }
 
 
@@ -443,118 +675,30 @@ def publish_approved_post(
         db.commit()
         return {"mode": "celery", "task_id": task.id, "post": serialize_post(db, post)}
 
-    media = db.scalar(
-        select(PostMedia).where(PostMedia.post_id == post.id, PostMedia.tenant_id == user.tenant_id)
+    result = execute_post_publication(
+        db,
+        post,
+        target_platforms=body.target_platforms or [post.platform],
+        execute_now=body.execute_now,
+        demo_context_fn=_demo_llm_context,
     )
-    accounts_rows = db.scalars(
-        select(SocialAccount).where(SocialAccount.tenant_id == user.tenant_id)
-    ).all()
-    accounts = {
-        row.platform: {
-            "external_id": row.external_id,
-            "access_token": decrypt_token(row.encrypted_token) if row.encrypted_token else "",
-        }
-        for row in accounts_rows
-    }
-
-    target_platforms = body.target_platforms or [post.platform]
-    thread_id = f"post:{post.id}"
-    use_demo = not settings.llm_api_key and settings.llm_provider.lower() != "ollama"
-
-    def _run_downstream():
-        state = {
-            "tenant_id": str(user.tenant_id),
-            "post_id": str(post.id),
-            "campaign_id": str(post.campaign_id),
-            "approval_status": "approved",
-            "approved_version": post.version,
-            "target_platforms": target_platforms,
-            "execute_now": body.execute_now,
-            "post_draft": {
-                "platform": post.platform,
-                "format": post.format,
-                "title": post.title,
-                "caption": post.caption,
-                "cta": post.cta,
-                "hashtags": post.hashtags or [],
-            },
-            "visual_asset": (
-                {
-                    "media_type": media.media_type,
-                    "video_url": media.file_path if media.media_type == "video" else "",
-                    "image_url": media.file_path if media.media_type != "video" else "",
-                }
-                if media
-                else {}
-            ),
-            "social_accounts": accounts,
-            "current_item": {"format": post.format, "pillar": "Campagne"},
-        }
-        p = publishing(state)
-        state.update(p)
-        a = analytics(state)
-        state.update(a)
-        l = learning(state)
-        return p, a, l
-
-    if use_demo:
-        with _demo_llm_context(post.title, post.caption, post.platform):
-            pub_out, a_out, l_out = _run_downstream()
-    else:
-        pub_out, a_out, l_out = _run_downstream()
-
-    # Nettoyer le checkpoint interrompu s'il existe apres publication reussie
-    try:
-        SQLAlchemyCheckpointer().delete_thread(thread_id)
-    except Exception:
-        pass
-
-    any_published = False
-    for item in pub_out["publication_results"]["results"]:
-        pub = Publication(
-            tenant_id=user.tenant_id,
-            post_id=post.id,
-            platform=item["platform"],
-            external_post_id=item.get("external_post_id", ""),
-            status=item["status"],
-            error=item.get("error", ""),
-            published_at=datetime.now(timezone.utc) if item["status"] == "published" else None,
-        )
-        db.add(pub)
-        db.flush()
-
-        if item["status"] == "published":
-            any_published = True
-            db.add(
-                Analytics(
-                    tenant_id=user.tenant_id,
-                    publication_id=pub.id,
-                    metrics=a_out["analytics_report"],
-                )
-            )
-
-    if any_published:
-        post.status = "published"
-        mem_entry = (l_out.get("brand_memory") or [{}])[-1]
-        if mem_entry.get("content"):
-            db.add(
-                BrandMemory(
-                    tenant_id=user.tenant_id,
-                    content=mem_entry["content"],
-                    embedding=mem_entry.get("embedding"),
-                    extra=l_out.get("recommendations") or {},
-                )
-            )
-
-    db.commit()
-    db.refresh(post)
     return {
         "mode": "sync",
-        "publication_results": pub_out["publication_results"],
-        "analytics_report": a_out["analytics_report"],
-        "recommendations": l_out["recommendations"],
+        "publication_results": result["publication_results"],
+        "analytics_report": result["analytics_report"],
+        "recommendations": result["recommendations"],
         "post": serialize_post(db, post),
     }
+
+
+@router.post("/scheduler/run-due")
+def run_due_publications(
+    user: User = Depends(require_roles("admin", "approver", "editor")),
+    db: Session = Depends(get_db),
+):
+    """Publie immediatement tous les posts programmes dont la date (scheduled_at) est echue."""
+    published = publish_due_scheduled_posts(db=db, tenant_id=user.tenant_id)
+    return {"published_count": len(published), "published": published}
 
 
 @router.get("/campaigns/{campaign_id}/runs")
@@ -623,11 +767,12 @@ def analytics_summary(user: User = Depends(get_current_user), db: Session = Depe
 
 @router.get("/config-status")
 def config_status(user: User = Depends(get_current_user)):
-    """Indique au frontend si un LLM reel (ex. Groq) et quel moteur visuel sont configures."""
+    """Indique au frontend si un LLM reel (ex. Groq), quel moteur visuel et quel mode Meta sont configures."""
     provider = settings.llm_provider.lower()
     llm_ok = bool(settings.llm_api_key) or provider == "ollama"
     return {
         "llm_configured": llm_ok,
         "llm_provider": provider if llm_ok else "demo",
         "image_provider": settings.image_provider,
+        "meta_mock_mode": settings.meta_mock_mode,
     }

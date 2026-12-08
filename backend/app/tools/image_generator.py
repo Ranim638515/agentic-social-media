@@ -765,6 +765,39 @@ def generate_together_image(
     return _save_composed_png(composed, tenant_id)
 
 
+def generate_creatomate_image(
+    *,
+    tenant_id: str,
+    width: int = 1080,
+    height: int = 1080,
+    brand_name: str = "Brand",
+    title: str = "",
+    hook: str = "",
+    cta: str = "",
+    pillar: str = "",
+    colors: list[str] | None = None,
+) -> Path:
+    """Genere un visuel PNG via Creatomate API v2."""
+    from app.tools.creatomate_client import render_creatomate_media
+
+    raw_png = render_creatomate_media(
+        output_format="png",
+        width=width,
+        height=height,
+        brand_name=brand_name,
+        title=title,
+        hook=hook,
+        cta=cta,
+        pillar=pillar,
+        colors=colors,
+    )
+    out_dir = Path(settings.media_dir) / (tenant_id or "default")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    file_path = out_dir / f"{uuid.uuid4().hex}.png"
+    file_path.write_bytes(raw_png)
+    return file_path
+
+
 def _fal_image_size(aspect_ratio: str) -> str | dict:
     mapping = {
         "1:1": "square_hd",
@@ -825,6 +858,63 @@ def generate_fal_image(
 ) -> Path:
     """Genere une image PRO via fal.ai (FLUX.1.1 Pro) + composition magazine."""
     raw_img, _ = fetch_fal_raw_image_and_url(prompt, aspect_ratio)
+    composed = compose_magazine_overlay(
+        raw_img,
+        width=width,
+        height=height,
+        brand_name=brand_name,
+        title=title,
+        hook=hook,
+        cta=cta,
+        pillar=pillar,
+        colors=colors,
+        trim_bottom_pct=0.0,
+    )
+    return _save_composed_png(composed, tenant_id)
+
+
+def fetch_comfyui_raw_image(prompt: str, width: int, height: int) -> Image.Image:
+    """Genere une image IA sur serveur ComfyUI distant (ex. Kaggle T4 x2 / Colab)."""
+    from app.tools.comfyui_client import (
+        build_image_workflow,
+        download_output,
+        get_comfyui_base_url,
+        pick_checkpoint,
+        submit_and_wait,
+    )
+
+    base_url = get_comfyui_base_url()
+    ckpt = pick_checkpoint(
+        base_url,
+        configured=settings.comfyui_image_ckpt,
+        prefer_keywords=("turbo", "juggernaut", "xl", "flux", "dream"),
+        exclude_keywords=("ltx", "wan", "svd"),
+    )
+    wf = build_image_workflow(ckpt, prompt, width, height)
+    outputs = submit_and_wait(base_url, wf, poll_timeout=180)
+    for node_out in outputs.values():
+        images = node_out.get("images") or []
+        if images:
+            raw = download_output(base_url, images[0])
+            return Image.open(io.BytesIO(raw)).convert("RGB")
+    raise RuntimeError("Aucune image retournee par ComfyUI")
+
+
+def generate_comfyui_image(
+    prompt: str,
+    tenant_id: str,
+    *,
+    width: int = 1080,
+    height: int = 1080,
+    brand_name: str = "Brand",
+    title: str = "",
+    hook: str = "",
+    cta: str = "",
+    pillar: str = "",
+    colors: list[str] | None = None,
+) -> Path:
+    """Genere une image sur Kaggle/Colab ComfyUI + composition magazine de marque."""
+    raw_img = fetch_comfyui_raw_image(prompt, width, height)
     composed = compose_magazine_overlay(
         raw_img,
         width=width,

@@ -3,11 +3,14 @@ import type {
   BrandProfile,
   Campaign,
   ConfigStatus,
+  DiscoveredFacebookPage,
   PostRecord,
   PublishWorkflowResponse,
   RunWorkflowResponse,
+  SchedulerRunResponse,
   SocialAccount,
   User,
+  VerifySocialResult,
 } from "./types";
 
 export const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -41,7 +44,12 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  if (options.body && !(options.body instanceof URLSearchParams) && !headers.has("Content-Type")) {
+  if (
+    options.body &&
+    !(options.body instanceof URLSearchParams) &&
+    !(options.body instanceof FormData) &&
+    !headers.has("Content-Type")
+  ) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -142,10 +150,15 @@ export function runCampaignWorkflow(
   payload: {
     business_description: string;
     platform: "instagram" | "facebook";
+    platforms?: Array<"instagram" | "facebook">;
     post_format: "image" | "carrousel" | "reel" | "video" | "story";
     image_provider: string;
     posts_per_week: number;
     weeks: number;
+    start_date?: string;
+    image_count?: number;
+    carousel_count?: number;
+    video_count?: number;
     demo_mode: boolean;
   }
 ): Promise<RunWorkflowResponse> {
@@ -162,11 +175,21 @@ export function editPost(
     caption?: string;
     cta?: string;
     hashtags?: string[];
+    scheduled_at?: string | null;
   }
 ): Promise<PostRecord> {
   return request<PostRecord>(`/posts/${postId}`, {
     method: "PUT",
     body: JSON.stringify(payload),
+  });
+}
+
+export function uploadPostMedia(postId: string, file: File): Promise<PostRecord> {
+  const form = new FormData();
+  form.append("file", file);
+  return request<PostRecord>(`/posts/${postId}/media`, {
+    method: "POST",
+    body: form,
   });
 }
 
@@ -176,6 +199,8 @@ export function submitDecision(
     decision: "approve" | "revision" | "reject";
     comment: string;
     target?: "content" | "visual" | "both";
+    schedule?: boolean;
+    scheduled_at?: string | null;
   }
 ): Promise<PostRecord> {
   return request<PostRecord>(`/approvals/posts/${postId}/decide`, {
@@ -188,6 +213,22 @@ export function publishPost(postId: string, targetPlatforms?: string[]): Promise
   return request<PublishWorkflowResponse>(`/workflows/posts/${postId}/publish`, {
     method: "POST",
     body: JSON.stringify({ target_platforms: targetPlatforms, execute_now: true }),
+  });
+}
+
+export function runDueScheduler(): Promise<SchedulerRunResponse> {
+  return request<SchedulerRunResponse>("/workflows/scheduler/run-due", {
+    method: "POST",
+  });
+}
+
+export function bulkApproveAndSchedule(
+  campaignId: string,
+  payload: { comment?: string; schedules?: Record<string, string> } = {}
+): Promise<PostRecord[]> {
+  return request<PostRecord[]>(`/approvals/campaigns/${campaignId}/approve-schedule-all`, {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
 
@@ -210,5 +251,29 @@ export function connectSocialAccount(payload: {
 export function deleteSocialAccount(accountId: string): Promise<void> {
   return request<void>(`/social-accounts/${accountId}`, {
     method: "DELETE",
+  });
+}
+
+export function discoverFacebookPages(accessToken: string): Promise<DiscoveredFacebookPage[]> {
+  return request<DiscoveredFacebookPage[]>("/social-accounts/discover-pages", {
+    method: "POST",
+    body: JSON.stringify({ access_token: accessToken }),
+  });
+}
+
+export function connectFacebookPageByToken(payload: {
+  access_token: string;
+  page_id?: string;
+  connect_instagram?: boolean;
+}): Promise<SocialAccount[]> {
+  return request<SocialAccount[]>("/social-accounts/connect-by-token", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function verifySocialAccount(accountId: string): Promise<VerifySocialResult> {
+  return request<VerifySocialResult>(`/social-accounts/${accountId}/verify`, {
+    method: "POST",
   });
 }

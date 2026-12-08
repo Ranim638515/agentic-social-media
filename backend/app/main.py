@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -18,13 +19,31 @@ from app.routers import (
     social_accounts,
     workflows,
 )
+from app.scheduler import publish_due_scheduled_posts
+
+
+async def _scheduled_publisher_loop():
+    """Verifie toutes les 20s les posts approuves dont scheduled_at <= maintenant."""
+    while True:
+        await asyncio.sleep(20)
+        try:
+            await asyncio.to_thread(publish_due_scheduled_posts)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Path(settings.media_dir).mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=engine)
-    yield
+    scheduler_task = asyncio.create_task(_scheduled_publisher_loop())
+    try:
+        yield
+    finally:
+        scheduler_task.cancel()
+        await asyncio.gather(scheduler_task, return_exceptions=True)
 
 
 app = FastAPI(title="Agentic AI Social Media", lifespan=lifespan)

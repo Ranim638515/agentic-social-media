@@ -26,6 +26,7 @@ from app.tools.image_generator import (
     _mix,
     _smart_truncate,
     create_studio_mesh_backdrop,
+    fetch_comfyui_raw_image,
     fetch_fal_raw_image_and_url,
     fetch_pollinations_raw_image,
     fetch_together_raw_image,
@@ -101,6 +102,10 @@ def _fetch_cinematic_scenes(
         bg3 = ImageOps.fit(raw2, (width, height), method=Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(radius=22))
         tint = Image.new("RGB", (width, height), _mix(primary, (8, 12, 22), 0.78))
         return shot1, shot2, Image.blend(bg3, tint, 0.56)
+
+    if provider == "comfyui":
+        hero = fetch_comfyui_raw_image(p1, width, height)
+        return _prepare_three_shots_from_hero(hero, width, height, primary)
 
     if provider in {"pollinations", "openai", "gemini"}:
         try:
@@ -268,6 +273,146 @@ def generate_fal_ai_video(
     poster_path = out_dir / f"{stem}_poster.png"
     video_path.write_bytes(dl.content)
     hero_img.save(poster_path, format="PNG")
+    return video_path, poster_path
+
+
+def generate_comfyui_video(
+    *,
+    tenant_id: str,
+    title: str,
+    hook: str = "",
+    cta: str = "",
+    pillar: str = "",
+    brand_name: str = "Brand",
+    colors: list[str] | None = None,
+    platform: str = "instagram",
+    aspect_ratio: str = "9:16",
+    width: int = 720,
+    height: int = 1280,
+    duration_seconds: float = 6.0,
+    prompt: str = "",
+    scene1_prompt: str = "",
+    scene2_prompt: str = "",
+) -> tuple[Path, Path]:
+    """Genere une video MP4 via ComfyUI Kaggle (LTX-Video natif si installe, sinon Reel 3 actes depuis image GPU ComfyUI)."""
+    from app.tools.comfyui_client import (
+        build_ltx_video_workflow,
+        download_output,
+        fetch_object_info,
+        get_comfyui_base_url,
+        pick_checkpoint,
+        pick_clip_model,
+        submit_and_wait,
+    )
+
+    base_url = get_comfyui_base_url()
+    obj_info = fetch_object_info(base_url)
+    has_ltx_nodes = all(n in obj_info for n in ("EmptyLTXVLatentVideo", "LTXVConditioning", "SaveVideo", "CLIPLoader"))
+
+    if has_ltx_nodes:
+        try:
+            ltx_ckpt = pick_checkpoint(base_url, configured=settings.comfyui_video_ckpt, prefer_keywords=("ltx",))
+            if "ltx" in ltx_ckpt.lower():
+                clip_name = pick_clip_model(base_url, prefer_keywords=("t5",))
+                wf = build_ltx_video_workflow(ltx_ckpt, clip_name, prompt or scene1_prompt, width, height)
+                outputs = submit_and_wait(base_url, wf, poll_timeout=300)
+                for node_out in outputs.values():
+                    media_list = node_out.get("videos") or node_out.get("gifs") or node_out.get("images") or []
+                    for item in media_list:
+                        fname = item.get("filename") or ""
+                        if fname.lower().endswith(".mp4"):
+                            raw_mp4 = download_output(base_url, item)
+                            out_dir = Path(settings.media_dir) / (tenant_id or "default")
+                            out_dir.mkdir(parents=True, exist_ok=True)
+                            stem = uuid.uuid4().hex
+                            vpath = out_dir / f"{stem}.mp4"
+                            ppath = out_dir / f"{stem}_poster.png"
+                            vpath.write_bytes(raw_mp4)
+                            cap = cv2.VideoCapture(str(vpath))
+                            ok, frame = cap.read()
+                            cap.release()
+                            if ok and frame is not None:
+                                Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)).save(ppath, format="PNG")
+                            else:
+                                create_studio_mesh_backdrop(width, height, (16, 185, 129), (209, 250, 229)).save(ppath, format="PNG")
+                            return vpath, ppath
+        except Exception:
+            pass
+
+    # Fallback ultra-rapide sur le meme serveur Kaggle : photo SDXL GPU -> Reel 24fps 3 actes
+    return generate_local_branded_video(
+        tenant_id=tenant_id,
+        title=title,
+        hook=hook,
+        cta=cta,
+        pillar=pillar,
+        brand_name=brand_name,
+        colors=colors,
+        platform=platform,
+        aspect_ratio=aspect_ratio,
+        width=width,
+        height=height,
+        duration_seconds=duration_seconds,
+        provider="comfyui",
+        prompt=prompt,
+        scene1_prompt=scene1_prompt,
+        scene2_prompt=scene2_prompt,
+    )
+
+
+def generate_creatomate_video(
+    *,
+    tenant_id: str,
+    title: str,
+    hook: str = "",
+    cta: str = "",
+    pillar: str = "",
+    brand_name: str = "Brand",
+    description: str = "",
+    product_name: str = "",
+    price_text: str = "",
+    logo_url: str = "",
+    prompt: str = "",
+    colors: list[str] | None = None,
+    width: int = 1080,
+    height: int = 1080,
+) -> tuple[Path, Path]:
+    """Genere une video MP4 motion-graphics via Creatomate API v2 + extrait son poster PNG."""
+    from app.tools.creatomate_client import render_creatomate_media
+
+    raw_mp4 = render_creatomate_media(
+        output_format="mp4",
+        width=width,
+        height=height,
+        brand_name=brand_name,
+        title=title,
+        hook=hook,
+        cta=cta,
+        pillar=pillar,
+        description=description,
+        product_name=product_name,
+        price_text=price_text,
+        logo_url=logo_url,
+        prompt=prompt,
+        colors=colors,
+    )
+    out_dir = Path(settings.media_dir) / (tenant_id or "default")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = uuid.uuid4().hex
+    video_path = out_dir / f"{stem}.mp4"
+    poster_path = out_dir / f"{stem}_poster.png"
+    video_path.write_bytes(raw_mp4)
+
+    cap = cv2.VideoCapture(str(video_path))
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    if total > 10:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, min(total - 1, max(1, int(total * 0.35))))
+    ok, frame = cap.read()
+    cap.release()
+    if ok and frame is not None:
+        Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)).save(poster_path, format="PNG")
+    else:
+        create_studio_mesh_backdrop(width, height, (16, 185, 129), (209, 250, 229)).save(poster_path, format="PNG")
     return video_path, poster_path
 
 

@@ -29,6 +29,15 @@ class Settings(BaseSettings):
     together_api_key: str = ""
     together_image_model: str = "black-forest-labs/FLUX.1-schnell-Free"
 
+    # ComfyUI distant gratuit (ex. Kaggle T4 x2 ou Google Colab via tunnel cloudflared)
+    comfyui_url: str = ""
+    comfyui_image_ckpt: str = ""
+    comfyui_video_ckpt: str = ""
+
+    # Creatomate API v2 (Motion Graphics / Reels / Videos automatises)
+    creatomate_api_key: str = ""
+    creatomate_template_id: str = ""
+
     # Celery + Redis (Agents 8 & 9)
     redis_url: str = "redis://localhost:6379/0"
 

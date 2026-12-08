@@ -158,7 +158,9 @@ def _route_after_human(state: PostState) -> str:
 
 
 def _route_entry(state: PostState) -> str:
-    """Permet de demarrer directement a strategy si brand_profile et research_report sont deja fournis."""
+    """Permet de demarrer directement a content_generation ou strategy si le contexte est deja fourni."""
+    if state.get("brand_profile") and state.get("research_report") and state.get("content_plan") and state.get("current_item"):
+        return "content_generation"
     if state.get("brand_profile") and state.get("research_report"):
         return "strategy"
     if state.get("brand_profile"):
@@ -189,6 +191,7 @@ def build_workflow_graph(checkpointer=None, session_factory=SessionLocal):
             "business_understanding": "business_understanding",
             "research": "research",
             "strategy": "strategy",
+            "content_generation": "content_generation",
         },
     )
     builder.add_edge("business_understanding", "research")

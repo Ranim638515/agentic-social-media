@@ -37,7 +37,7 @@ def _build_queries(brand_profile: dict, campaign_goal: str, description: str) ->
 
 
 def _collect_web_results(queries: list[str]) -> list[dict]:
-    """Execute les requetes web et deduplique les resultats par URL."""
+    """Execute les requetes web, deduplique par URL et borne la taille des extraits."""
     seen_urls: set[str] = set()
     collected: list[dict] = []
     for query in queries:
@@ -47,7 +47,14 @@ def _collect_web_results(queries: list[str]) -> list[dict]:
                 continue
             if url:
                 seen_urls.add(url)
-            collected.append(item)
+            trimmed = dict(item)
+            if "content" in trimmed and isinstance(trimmed["content"], str):
+                trimmed["content"] = trimmed["content"][:320]
+            if "snippet" in trimmed and isinstance(trimmed["snippet"], str):
+                trimmed["snippet"] = trimmed["snippet"][:320]
+            collected.append(trimmed)
+            if len(collected) >= 6:
+                return collected
     return collected
 
 

@@ -1,7 +1,8 @@
-"""Client Meta Graph API (Instagram & Facebook) avec mode sandbox/test."""
+"""Client Meta Graph API (Instagram & Facebook) avec support upload binaire local et decouverte de Pages."""
 import hashlib
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 import httpx
 
@@ -13,8 +14,213 @@ def _graph_base() -> str:
     return f"https://graph.facebook.com/{version}"
 
 
+def _graph_video_base() -> str:
+    version = (settings.meta_graph_version or "v21.0").strip("/")
+    return f"https://graph-video.facebook.com/{version}"
+
+
 def _is_sandbox(access_token: str) -> bool:
     return settings.meta_mock_mode or not access_token or access_token.startswith("test_")
+
+
+def _clean_meta_token(raw_token: str) -> str:
+    """Nettoie un token Meta copie-colle (guillemets, 'Bearer ', retours a la ligne ou espaces)."""
+    tok = (raw_token or "").strip().strip('"').strip("'").strip()
+    if tok.lower().startswith("bearer "):
+        tok = tok[7:].strip()
+    return "".join(tok.split())
+
+
+def _extract_meta_error(resp: httpx.Response) -> str:
+    try:
+        payload = resp.json()
+        err = payload.get("error") or {}
+        if isinstance(err, dict) and err.get("message"):
+            code = err.get("code")
+            sub = err.get("error_subcode")
+            suffix = f" (code={code}" + (f", subcode={sub}" if sub else "") + ")" if code else ""
+            if code == 190:
+                return (
+                    f"Meta Graph API : {err['message']}{suffix}. "
+                    "Le token est invalide, expire, tronque ou modifie : recopiez le token EAA... complet "
+                    "sans guillemets ni espaces depuis Meta Graph API Explorer."
+                )
+            return f"Meta Graph API : {err['message']}{suffix}"
+    except Exception:
+        pass
+    return f"Meta Graph API HTTP {resp.status_code} : {resp.text[:300]}"
+
+
+def _resolve_local_media_file(url_or_path: str) -> Path | None:
+    raw = (url_or_path or "").strip()
+    if not raw or raw.startswith("http://") or raw.startswith("https://"):
+        return None
+    rel = raw.lstrip("/")
+    if rel.startswith("media/"):
+        rel = rel[len("media/"):]
+    candidate = Path(settings.media_dir) / rel
+    if candidate.is_file():
+        return candidate
+    direct = Path(raw)
+    return direct if direct.is_file() else None
+
+
+def check_user_token_permissions(access_token: str) -> set[str]:
+    """Retourne les permissions accordees sur un User Token Meta (vide si Page Token)."""
+    token = _clean_meta_token(access_token)
+    if not token or _is_sandbox(token):
+        return set()
+    try:
+        resp = httpx.get(
+            f"{_graph_base()}/me/permissions",
+            params={"access_token": token},
+            timeout=12,
+        )
+        if resp.status_code != 200:
+            return set()
+        data = resp.json().get("data")
+        if not isinstance(data, list):
+            return set()
+        return {
+            str(p.get("permission"))
+            for p in data
+            if p.get("status") == "granted" and p.get("permission")
+        }
+    except Exception:
+        return set()
+
+
+def discover_facebook_pages(access_token: str) -> list[dict]:
+    """Recupere la liste des Pages Facebook gerees par un User Token (ou la Page d'un Page Token)."""
+    token = _clean_meta_token(access_token)
+    if not token:
+        raise ValueError("Access Token Meta manquant")
+
+    base = _graph_base()
+    pages: list[dict] = []
+
+    resp = httpx.get(
+        f"{base}/me/accounts",
+        params={
+            "fields": "id,name,category,access_token,instagram_business_account{id,username}",
+            "access_token": token,
+        },
+        timeout=20,
+    )
+    if resp.status_code == 200:
+        for row in resp.json().get("data") or []:
+            ig = row.get("instagram_business_account") or {}
+            pages.append(
+                {
+                    "id": str(row.get("id") or ""),
+                    "name": str(row.get("name") or "Page Facebook"),
+                    "category": str(row.get("category") or ""),
+                    "page_access_token": str(row.get("access_token") or token),
+                    "instagram_business_id": str(ig.get("id") or ""),
+                    "instagram_username": str(ig.get("username") or ""),
+                }
+            )
+        if pages:
+            return pages
+
+    # Si le token est deja un Page Access Token, /me retourne directement la Page
+    me_resp = httpx.get(
+        f"{base}/me",
+        params={"fields": "id,name,category", "access_token": token},
+        timeout=20,
+    )
+    if me_resp.status_code >= 400:
+        raise RuntimeError(_extract_meta_error(me_resp if resp.status_code >= 400 else resp))
+
+    me = me_resp.json()
+    if me.get("id"):
+        return [
+            {
+                "id": str(me["id"]),
+                "name": str(me.get("name") or f"Page {me['id']}"),
+                "category": str(me.get("category") or ""),
+                "page_access_token": token,
+                "instagram_business_id": "",
+                "instagram_username": "",
+            }
+        ]
+    raise RuntimeError("Aucune Page Facebook trouvee pour ce token (verifiez la permission pages_show_list).")
+
+
+def verify_meta_account(*, platform: str, external_id: str, access_token: str) -> dict:
+    """Verifie en direct la validite d'une Page Facebook ou d'un compte Instagram Business."""
+    clean_token = _clean_meta_token(access_token)
+    if _is_sandbox(clean_token):
+        return {
+            "ok": True,
+            "sandbox": True,
+            "id": external_id,
+            "name": f"Sandbox ({platform})",
+            "message": "Mode simulation actif (META_MOCK_MODE=true ou token de test).",
+        }
+
+    base = _graph_base()
+    fields = "id,name" if platform == "facebook" else "id,username"
+    resp = httpx.get(
+        f"{base}/{external_id}",
+        params={"fields": fields, "access_token": clean_token},
+        timeout=20,
+    )
+    if resp.status_code >= 400:
+        raise RuntimeError(_extract_meta_error(resp))
+    data = resp.json()
+
+    perm_note = "Connexion Meta Graph API validee en direct."
+    if platform == "facebook":
+        perm_resp = httpx.get(
+            f"{base}/me/permissions",
+            params={"access_token": clean_token},
+            timeout=15,
+        )
+        if perm_resp.status_code == 200:
+            perm_data = perm_resp.json().get("data")
+            if isinstance(perm_data, list):
+                granted = {
+                    p.get("permission")
+                    for p in perm_data
+                    if p.get("status") == "granted"
+                }
+                missing = [p for p in ("pages_manage_posts", "pages_read_engagement") if p not in granted]
+                if missing:
+                    if "publish_video" in granted and "pages_read_engagement" in granted:
+                        perm_note = (
+                            "Connexion validee pour l'envoi VIDEO MP4 (publish_video + pages_read_engagement actives ; "
+                            "ajoutez pages_manage_posts pour textes/images)."
+                        )
+                    else:
+                        raise RuntimeError(
+                            f"Page reconnue, mais permission(s) manquante(s) : {', '.join(missing)}. "
+                            "Ajoutez pages_manage_posts et pages_read_engagement dans Graph API Explorer puis regenerez le token."
+                        )
+                else:
+                    perm_note = "Connexion validee (pages_manage_posts + pages_read_engagement actives)."
+        else:
+            # Si c'est deja un Page Access Token, verifier l'acces lecture/ecriture du feed
+            feed_resp = httpx.get(
+                f"{base}/{external_id}/feed",
+                params={"limit": 1, "access_token": clean_token},
+                timeout=15,
+            )
+            if feed_resp.status_code >= 400:
+                raise RuntimeError(
+                    "Page reconnue, mais ce Page Token n'a pas les permissions pages_read_engagement / pages_manage_posts "
+                    f"({feed_resp.json().get('error', {}).get('message', 'acces refuse')}). "
+                    "Ajoutez ces permissions dans Graph API Explorer avant de cliquer sur Generate Access Token."
+                )
+            perm_note = "Page Token valide avec acces feed actif."
+
+    return {
+        "ok": True,
+        "sandbox": False,
+        "id": str(data.get("id") or external_id),
+        "name": str(data.get("name") or data.get("username") or external_id),
+        "message": perm_note,
+    }
 
 
 def publish_to_facebook(
@@ -26,7 +232,7 @@ def publish_to_facebook(
     video_url: str = "",
     media_type: str = "image",
 ) -> dict:
-    """Publie un post (texte, photo ou video) sur une Page Facebook via Meta Graph API."""
+    """Publie un post (texte, photo locale/URL ou video locale/URL) sur une Page Facebook via Meta Graph API."""
     if _is_sandbox(access_token):
         if page_id == "force_error":
             raise RuntimeError("Erreur simulee Meta Facebook : permissions insuffisantes")
@@ -37,25 +243,55 @@ def publish_to_facebook(
         }
 
     base = _graph_base()
-    if media_type == "video" and video_url and video_url.startswith("http"):
+    vid_exts = (".mp4", ".mov", ".m4v", ".webm")
+    is_video = (
+        media_type == "video"
+        or bool(video_url)
+        or (image_url or "").lower().split("?")[0].endswith(vid_exts)
+    )
+    vid_src = video_url or (image_url if is_video else "")
+    local_vid = _resolve_local_media_file(vid_src) if is_video else None
+    local_img = _resolve_local_media_file(image_url) if not is_video else None
+
+    if is_video and vid_src and vid_src.startswith("http"):
         resp = httpx.post(
             f"{base}/{page_id}/videos",
-            data={"file_url": video_url, "description": message, "access_token": access_token},
-            timeout=60,
+            data={"file_url": vid_src, "description": message, "access_token": access_token},
+            timeout=90,
         )
+    elif is_video and local_vid is not None:
+        ext = local_vid.suffix.lower()
+        vid_mime = "video/quicktime" if ext == ".mov" else ("video/webm" if ext == ".webm" else "video/mp4")
+        with local_vid.open("rb") as fh:
+            resp = httpx.post(
+                f"{_graph_video_base()}/{page_id}/videos",
+                data={"description": message, "access_token": access_token},
+                files={"source": (local_vid.name, fh, vid_mime)},
+                timeout=180,
+            )
     elif image_url and image_url.startswith("http"):
         resp = httpx.post(
             f"{base}/{page_id}/photos",
             data={"url": image_url, "caption": message, "access_token": access_token},
             timeout=30,
         )
+    elif local_img is not None:
+        mime = "image/jpeg" if local_img.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
+        with local_img.open("rb") as fh:
+            resp = httpx.post(
+                f"{base}/{page_id}/photos",
+                data={"caption": message, "access_token": access_token},
+                files={"source": (local_img.name, fh, mime)},
+                timeout=60,
+            )
     else:
         resp = httpx.post(
             f"{base}/{page_id}/feed",
             data={"message": message, "access_token": access_token},
             timeout=30,
         )
-    resp.raise_for_status()
+    if resp.status_code >= 400:
+        raise RuntimeError(_extract_meta_error(resp))
     data = resp.json()
     return {
         "id": str(data.get("post_id") or data.get("id") or ""),

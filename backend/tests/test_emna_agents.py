@@ -542,15 +542,13 @@ def test_groq_429_choisit_attente_minimale_entre_modeles(monkeypatch):
     waits = {
         "openai/gpt-oss-120b": "Please try again in 4s",
         "openai/gpt-oss-20b": "Please try again in 12s",
-        "allam-2-7b": "Please try again in 20s",
-        "qwen/qwen3.8-27b": "Please try again in 34s",
     }
 
     def fake_post(url, headers=None, json=None, timeout=None):
         m = json["model"]
         models_tried.append(m)
-        if len(models_tried) <= 4:
-            return FakeResp(429, {"error": {"message": waits[m]}})
+        if len(models_tried) <= len(llm_client.GROQ_FALLBACK_MODELS):
+            return FakeResp(429, {"error": {"message": waits.get(m, "Please try again in 20s")}})
         return FakeResp(200, {"choices": [{"message": {"content": '{"ok": true}'}}]})
 
     monkeypatch.setattr("app.llm_client.httpx.post", fake_post)
@@ -560,3 +558,449 @@ def test_groq_429_choisit_attente_minimale_entre_modeles(monkeypatch):
     assert '"ok": true' in out
     assert slept == [4.5]
     assert models_tried[-1] == "openai/gpt-oss-120b"
+
+
+def test_comfyui_kaggle_image_generation(tmp_path, monkeypatch):
+    import io
+    from PIL import Image
+
+    monkeypatch.setattr(settings, "media_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "comfyui_url", "https://kaggle-demo.trycloudflare.com")
+    monkeypatch.setattr(settings, "comfyui_image_ckpt", "")
+
+    buf = io.BytesIO()
+    Image.new("RGB", (768, 768), (22, 100, 68)).save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+
+    class FakeResp:
+        def __init__(self, payload=None, content=b"", status_code=200):
+            self._payload = payload or {}
+            self.content = content
+            self.status_code = status_code
+            self.text = json.dumps(self._payload)
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._payload
+
+    def fake_get(url, params=None, timeout=None, follow_redirects=None):
+        if "/object_info/CheckpointLoaderSimple" in url:
+            return FakeResp({"CheckpointLoaderSimple": {"input": {"required": {"ckpt_name": [["sd_xl_turbo_1.0_fp16.safetensors"]]}}}})
+        if "/history/prompt-123" in url:
+            return FakeResp({"prompt-123": {"status": {"status_str": "success"}, "outputs": {"7": {"images": [{"filename": "social_ai_00001_.png", "subfolder": "", "type": "output"}]}}}})
+        if "/view" in url:
+            return FakeResp(content=png_bytes)
+        raise AssertionError(f"Unexpected GET {url}")
+
+    def fake_post(url, json=None, timeout=None, follow_redirects=None):
+        assert "/prompt" in url
+        assert json["prompt"]["1"]["inputs"]["ckpt_name"] == "sd_xl_turbo_1.0_fp16.safetensors"
+        return FakeResp({"prompt_id": "prompt-123"})
+
+    monkeypatch.setattr("app.tools.comfyui_client.httpx.get", fake_get)
+    monkeypatch.setattr("app.tools.comfyui_client.httpx.post", fake_post)
+
+    res = visual_generation({
+        "tenant_id": "tenant_kaggle",
+        "image_provider": "comfyui",
+        "brand_profile": BRAND_PROFILE,
+        "post_draft": {"platform": "instagram", "format": "image", "title": "Soin Botanique Kaggle"},
+    })
+    asset = res["visual_asset"]
+    assert asset["status"] == "ready"
+    assert asset["provider"] == "comfyui"
+    assert Path(asset["file_path"]).exists()
+
+
+def test_creatomate_video_et_template_modifications(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "media_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "creatomate_api_key", "creatomate_test_key")
+    monkeypatch.setattr(settings, "creatomate_template_id", "f3511ebb-2122-4695-b63d-1e5a5ca34566")
+
+    captured = {}
+
+    class FakeResp:
+        def __init__(self, payload=None, content=b"", status_code=200):
+            self._payload = payload
+            self.content = content
+            self.status_code = status_code
+            self.text = json.dumps(payload or {})
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._payload
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured["payload"] = json
+        return FakeResp([{"id": "render-99", "status": "planned"}])
+
+    def fake_get(url, headers=None, timeout=None, follow_redirects=None):
+        if "/v2/templates/" in url:
+            return FakeResp({"source": {"elements": [{"name": "Text-1"}, {"name": "Text-2"}, {"name": "Video"}]}})
+        if url.endswith("/render-99"):
+            return FakeResp({"id": "render-99", "status": "succeeded", "url": "https://cdn.creatomate.test/out.mp4"})
+        if url == "https://cdn.creatomate.test/out.mp4":
+            return FakeResp(content=b"\x00\x00\x00\x20ftypisom_creatomate_mp4" + b"0" * 512)
+        raise AssertionError(f"Unexpected GET {url}")
+
+    monkeypatch.setattr("app.tools.creatomate_client.httpx.post", fake_post)
+    monkeypatch.setattr("app.tools.creatomate_client.httpx.get", fake_get)
+
+    res = visual_generation({
+        "tenant_id": "tenant_creatomate",
+        "image_provider": "creatomate",
+        "requested_format": "reel",
+        "brand_profile": BRAND_PROFILE,
+        "post_draft": {"platform": "instagram", "format": "reel", "title": "Serum Bio Eclat", "cta": "Decouvrir"},
+    })
+    asset = res["visual_asset"]
+    assert asset["status"] == "ready"
+    assert asset["media_type"] == "video"
+    assert asset["provider"] == "creatomate_video_mp4"
+    assert Path(asset["file_path"]).exists()
+    assert captured["payload"]["template_id"] == "f3511ebb-2122-4695-b63d-1e5a5ca34566"
+    mods = captured["payload"]["modifications"]
+    assert mods["Video.source"] == "https://creatomate.com/files/assets/7347c3b7-e1a8-4439-96f1-f3dfc95c3d28"
+    assert "OLIVE & CO" in mods["Text-1.text"]
+    assert "Serum Bio Eclat" in mods["Text-2.text"]
+    assert "[size 150%]Decouvrir[/size]" in mods["Text-2.text"]
+
+
+def test_research_report_accepte_faute_frappe_pilliar():
+    from app.schemas import ResearchReport
+
+    report = ResearchReport.model_validate({
+        "content_angles": [
+            {"pilliar": "Education", "idea": "Astuce bio", "format": "reel", "hook": "Saviez-vous ?"}
+        ]
+    })
+    assert report.content_angles[0].pillar == "Education"
+
+
+def test_creatomate_product_spotlight_remplit_tous_les_champs(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "media_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "creatomate_api_key", "creatomate_test_key")
+    monkeypatch.setattr(settings, "creatomate_template_id", "d9701466-40e5-48a4-a7cf-941806b24454")
+    monkeypatch.setattr("app.tools.creatomate_client._find_public_product_image_url", lambda q: "https://cdn.example.com/serum.jpg")
+
+    captured = {}
+
+    class FakeResp:
+        def __init__(self, payload=None, content=b"", status_code=200):
+            self._payload = payload
+            self.content = content
+            self.status_code = status_code
+            self.text = json.dumps(payload or {})
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._payload
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured["payload"] = json
+        return FakeResp([{"id": "render-prod-1", "status": "planned"}])
+
+    def fake_get(url, headers=None, timeout=None, follow_redirects=None):
+        if "/v2/templates/" in url:
+            return FakeResp({
+                "source": {
+                    "elements": [
+                        {
+                            "type": "composition",
+                            "name": "Scene-Close",
+                            "elements": [
+                                {"name": "Logo"},
+                                {"name": "Badge"},
+                                {"name": "Product-Name"},
+                                {"name": "Product-Image"},
+                                {"name": "Product-Description"},
+                                {"name": "Price"},
+                                {"name": "CTA"},
+                            ],
+                        }
+                    ]
+                }
+            })
+        if url.endswith("/render-prod-1"):
+            return FakeResp({"id": "render-prod-1", "status": "succeeded", "url": "https://cdn.creatomate.test/spotlight.mp4"})
+        if url == "https://cdn.creatomate.test/spotlight.mp4":
+            return FakeResp(content=b"\x00\x00\x00\x20ftypisom_spotlight" + b"0" * 512)
+        raise AssertionError(f"Unexpected GET {url}")
+
+    monkeypatch.setattr("app.tools.creatomate_client.httpx.post", fake_post)
+    monkeypatch.setattr("app.tools.creatomate_client.httpx.get", fake_get)
+
+    res = visual_generation({
+        "tenant_id": "tenant_spotlight",
+        "image_provider": "creatomate",
+        "requested_format": "reel",
+        "current_item": {"pillar": "Nouveaute"},
+        "brand_profile": {**BRAND_PROFILE, "products_or_services": ["Serum Eclat Bio 30ml"]},
+        "post_draft": {
+            "platform": "instagram",
+            "format": "reel",
+            "title": "Serum Eclat Bio",
+            "caption": "Formule botanique concentree a 49 EUR pour sublimer votre peau.",
+            "cta": "Commander maintenant",
+        },
+    })
+    assert res["visual_asset"]["status"] == "ready"
+    mods = captured["payload"]["modifications"]
+    assert mods["Badge.text"] == "Nouveaute"
+    assert mods["Product-Name.text"] == "Serum Eclat Bio 30ml"
+    assert mods["Product-Image.source"] == "https://cdn.example.com/serum.jpg"
+    assert "Formule botanique" in mods["Product-Description.text"]
+    assert mods["Price.text"] == "49 EUR"
+    assert mods["CTA.text"] == "Commander maintenant"
+
+
+def test_groq_context_length_exceeded_rotates_model_and_truncates(monkeypatch):
+    from app import llm_client
+
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    monkeypatch.setattr(settings, "llm_api_key", "gsk_test_key")
+    monkeypatch.setattr(settings, "llm_model", "openai/gpt-oss-120b")
+
+    calls = []
+
+    class FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+            self.headers = {}
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                import httpx
+                raise httpx.HTTPStatusError("err", request=None, response=self)
+
+        def json(self):
+            return self._payload
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        calls.append((json["model"], len(json["messages"][1]["content"])))
+        if len(calls) == 1:
+            return FakeResp(
+                400,
+                {"error": {"message": "Please reduce the length of the messages or completion.", "code": "context_length_exceeded"}},
+            )
+        return FakeResp(200, {"choices": [{"message": {"content": '{"ok": true}'}}]})
+
+    monkeypatch.setattr("app.llm_client.httpx.post", fake_post)
+    out = llm_client.complete("sys", "x" * 9000)
+    assert '"ok": true' in out
+    assert len(calls) == 2
+    assert calls[0][0] == "openai/gpt-oss-120b"
+    assert calls[1][0] == "openai/gpt-oss-20b"
+    assert "allam-2-7b" not in llm_client.GROQ_FALLBACK_MODELS
+
+
+def test_groq_413_tpm_truncates_and_retries(monkeypatch):
+    from app import llm_client
+
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    monkeypatch.setattr(settings, "llm_api_key", "gsk_test_key")
+    monkeypatch.setattr(settings, "llm_model", "openai/gpt-oss-120b")
+
+    calls = []
+
+    class FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+            self.headers = {}
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                import httpx
+                raise httpx.HTTPStatusError("err", request=None, response=self)
+
+        def json(self):
+            return self._payload
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        calls.append((json["model"], len(json["messages"][1]["content"])))
+        if len(calls) == 1:
+            return FakeResp(413, {"error": {"message": "Request too large on TPM"}})
+        return FakeResp(200, {"choices": [{"message": {"content": '{"ok": true}'}}]})
+
+    monkeypatch.setattr("app.llm_client.httpx.post", fake_post)
+    monkeypatch.setattr("app.llm_client.time.sleep", lambda s: None)
+    out = llm_client.complete("sys", "y" * 5000)
+    assert '"ok": true' in out
+    assert len(calls) == 2
+    assert calls[1][1] < 5000
+
+
+def test_groq_tpd_10m35s_skips_exhausted_model_and_switches_to_20b(monkeypatch):
+    from app import llm_client
+
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    monkeypatch.setattr(settings, "llm_api_key", "gsk_test_key")
+    monkeypatch.setattr(settings, "llm_model", "openai/gpt-oss-120b")
+
+    calls = []
+
+    class FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+            self.headers = {}
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                import httpx
+                raise httpx.HTTPStatusError("err", request=None, response=self)
+
+        def json(self):
+            return self._payload
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        m = json["model"]
+        calls.append(m)
+        if m == "openai/gpt-oss-120b":
+            return FakeResp(
+                429,
+                {
+                    "error": {
+                        "message": "Rate limit reached for model `openai/gpt-oss-120b` on tokens per day (TPD): Limit 200000, Used 199407. Please try again in 10m35.04s."
+                    }
+                },
+            )
+        return FakeResp(200, {"choices": [{"message": {"content": '{"ok": "20b"}'}}]})
+
+    slept = []
+    monkeypatch.setattr("app.llm_client.httpx.post", fake_post)
+    monkeypatch.setattr("app.llm_client.time.sleep", lambda s: slept.append(s))
+
+    out = llm_client.complete("sys", "usr")
+    assert '"20b"' in out
+    assert calls == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+    assert slept == []
+
+
+def test_fast_quality_audit_and_skip_llm_prompt_avoid_extra_llm_calls(tmp_path, monkeypatch):
+    from app.agents.quality_control import quality_control
+
+    monkeypatch.setattr(settings, "media_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "llm_api_key", "gsk_test_should_not_be_called")
+
+    def forbid_llm(*args, **kwargs):
+        raise AssertionError("Ne doit pas appeler le LLM quand skip_llm_prompt / fast_quality_audit est actif")
+
+    monkeypatch.setattr("app.llm_client.complete", forbid_llm)
+
+    vis = visual_generation({
+        "tenant_id": "tenant_opt",
+        "image_provider": "local",
+        "skip_llm_prompt": True,
+        "brand_profile": BRAND_PROFILE,
+        "post_draft": {
+            "platform": "instagram",
+            "format": "image",
+            "title": "Soin Eclat",
+            "caption": "Formule naturelle au lotus et jojoba.",
+            "cta": "Decouvrir",
+            "hashtags": ["#Bio"],
+            "visual_prompt_hint": "Botanical serum bottle on travertine stone, golden hour lighting, no text",
+        },
+    })
+    assert vis["visual_asset"]["status"] == "ready"
+    assert "Botanical serum bottle" in vis["visual_asset"]["prompt_used"]
+
+    qc = quality_control({
+        "brand_profile": BRAND_PROFILE,
+        "post_draft": {
+            "platform": "instagram",
+            "format": "image",
+            "title": "Soin Eclat",
+            "caption": "Formule naturelle au lotus et jojoba.",
+            "cta": "Decouvrir",
+            "hashtags": ["#Bio"],
+        },
+        "visual_asset": vis["visual_asset"],
+        "fast_quality_audit": True,
+    })
+    assert qc["decision"] == "accept"
+    assert qc["quality_report"]["score"] >= 80
+
+
+def test_groq_exhausted_falls_back_to_local_ollama(monkeypatch):
+    from app import llm_client
+
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    monkeypatch.setattr(settings, "llm_api_key", "gsk_test_key")
+    monkeypatch.setattr(settings, "llm_model", "openai/gpt-oss-120b")
+
+    class FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+            self.headers = {}
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                import httpx
+                raise httpx.HTTPStatusError("err", request=None, response=self)
+
+        def json(self):
+            return self._payload
+
+    def fake_get(url, timeout=3):
+        return FakeResp(200, {"models": [{"name": "llama3.2:latest"}]})
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        if "api.groq.com" in url:
+            return FakeResp(429, {"error": {"message": "Rate limit reached on tokens per day (TPD). Please try again in 15m."}})
+        if "/api/chat" in url:
+            assert json["model"] == "llama3.2:latest"
+            return FakeResp(200, {"message": {"content": '{"ok": "ollama"}'}})
+        raise AssertionError(f"Unexpected POST {url}")
+
+    monkeypatch.setattr("app.llm_client.httpx.get", fake_get)
+    monkeypatch.setattr("app.llm_client.httpx.post", fake_post)
+
+    out = llm_client.complete("sys", "usr")
+    assert '"ollama"' in out
+
+
+def test_ask_json_rejects_schema_echo_and_recovers(monkeypatch):
+    from app import llm_client
+    from app.schemas import ContentPlan
+
+    calls = []
+    schema_echo = json.dumps({
+        "$defs": {"ContentPlanItem": {"type": "object"}},
+        "properties": {"campaign_summary": {"type": "string"}},
+        "required": ["campaign_summary"],
+        "type": "object",
+    })
+    valid_plan = json.dumps({
+        "campaign_summary": "Plan semaine Facebook",
+        "editorial_pillars": ["Decouverte"],
+        "posting_cadence": "3/semaine",
+        "start_date": "2026-12-08",
+        "posts_per_week": 3,
+        "weeks": 1,
+        "items": [{"slot_index": 1, "platform": "facebook", "format": "image", "topic": "Lancement"}],
+    })
+
+    def fake_complete(system, user):
+        calls.append(system)
+        assert "$defs" not in system
+        return schema_echo if len(calls) == 1 else valid_plan
+
+    monkeypatch.setattr(llm_client, "complete", fake_complete)
+    plan = llm_client.ask_json("Tu es Strategy.", "Fais un plan.", ContentPlan)
+    assert plan.campaign_summary == "Plan semaine Facebook"
+    assert len(calls) == 2

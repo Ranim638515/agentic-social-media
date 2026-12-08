@@ -245,3 +245,40 @@ def test_pipeline_complet_ranim_enchaine(monkeypatch):
     assert state["content_plan"]["posts_per_week"] == 4
     assert state["post_draft"]["platform"] == "facebook"
     assert state["post_draft"]["seo_notes"] == ["Titre et CTA optimises pour Facebook"]
+
+
+def test_strategy_remplit_items_si_llm_renvoie_liste_vide(monkeypatch):
+    monkeypatch.setattr(
+        "app.llm_client.complete",
+        lambda s, u: json.dumps({"campaign_summary": "Resume", "items": []}),
+    )
+    res = strategy({
+        "campaign_goal": "Lancer huile olive",
+        "brand_profile": BRAND_PROFILE,
+        "start_date": "2026-12-08",
+        "posts_per_week": 3,
+        "weeks": 1,
+        "target_platforms": ["facebook"],
+        "format_plan": ["image", "video", "image"],
+    })
+    items = res["content_plan"]["items"]
+    assert len(items) == 3
+    assert [it["format"] for it in items] == ["image", "video", "image"]
+    assert all(it["platform"] == "facebook" for it in items)
+    assert res["current_item"]["slot_index"] == 1
+
+
+def test_research_report_coerces_string_fields_into_lists():
+    from app.schemas import ResearchReport
+
+    rep = ResearchReport.model_validate({
+        "sector_trends": "Clean beauty naturelle",
+        "audience_insights": "Public cible: 25-45 ans, sensibilite bio",
+        "content_angles": {"pillar": "Education", "idea": "Routine eclat", "platforms": "facebook, instagram"},
+        "seasonal_or_timely_hooks": "Printemps; Nouveaute ete",
+        "trending_keywords_and_topics": "bio, serum, naturel",
+    })
+    assert isinstance(rep.audience_insights, list) and len(rep.audience_insights) == 2
+    assert isinstance(rep.seasonal_or_timely_hooks, list) and len(rep.seasonal_or_timely_hooks) == 2
+    assert rep.sector_trends[0].title == "Clean beauty naturelle"
+    assert rep.content_angles[0].platforms == ["facebook", "instagram"]

@@ -5,6 +5,8 @@ from app.config import settings
 from app.schemas import VisualAsset, VisualPromptSpec
 from app.state import PostState
 from app.tools.image_generator import (
+    generate_comfyui_image,
+    generate_creatomate_image,
     generate_fal_image,
     generate_gemini_imagen,
     generate_local_branded_image,
@@ -14,6 +16,8 @@ from app.tools.image_generator import (
     resolve_dimensions,
 )
 from app.tools.video_generator import (
+    generate_comfyui_video,
+    generate_creatomate_video,
     generate_fal_ai_video,
     generate_local_branded_video,
     resolve_video_dimensions,
@@ -36,6 +40,7 @@ def _build_visual_prompt(
     quality_report: dict,
     aspect_ratio: str,
     media_type: str,
+    skip_llm_prompt: bool = False,
 ) -> tuple[str, str, str, list[str]]:
     """Construit le prompt visuel (enrichi via LLM Groq/OpenAI/Gemini si configure)."""
     visual_identity = brand_profile.get("visual_identity") or {}
@@ -67,9 +72,9 @@ def _build_visual_prompt(
     fallback_parts.append("Real photographic textures, magazine cover composition, no cartoon, no anime, no illustration, no text, no words, no watermark.")
     fallback_prompt = " ".join(fallback_parts)
 
-    # Si un LLM reel (ex. Groq, OpenAI, Gemini, Ollama) est configure, generer un prompt studio en anglais
+    # Si un LLM reel (ex. Groq, OpenAI, Gemini, Ollama) est configure et non court-circuite
     llm_configured = bool(settings.llm_api_key) or settings.llm_provider.lower() == "ollama"
-    if llm_configured:
+    if llm_configured and not skip_llm_prompt:
         try:
             user_ctx = json.dumps(
                 {
@@ -135,6 +140,7 @@ def visual_generation(state: PostState, max_retries: int = 2) -> dict:
         quality_report=quality_report,
         aspect_ratio=aspect_ratio,
         media_type=media_type,
+        skip_llm_prompt=bool(state.get("skip_llm_prompt")),
     )
 
     title = post_draft.get("title") or current_item.get("topic") or "Nouvelle publication"
@@ -149,7 +155,84 @@ def visual_generation(state: PostState, max_retries: int = 2) -> dict:
         try:
             if is_video:
                 duration_sec = 6.0
-                if provider == "fal":
+                if provider == "creatomate":
+                    try:
+                        products_list = brand_profile.get("products_or_services") or []
+                        video_path, poster_path = generate_creatomate_video(
+                            tenant_id=tenant_id,
+                            title=title,
+                            hook=hook,
+                            cta=cta,
+                            pillar=pillar,
+                            brand_name=brand_name,
+                            description=post_draft.get("caption") or brand_profile.get("value_proposition") or "",
+                            product_name=products_list[0] if products_list else "",
+                            logo_url=(brand_profile.get("visual_identity") or {}).get("logo_url") or "",
+                            prompt=prompt_used,
+                            colors=colors,
+                            width=width,
+                            height=height,
+                        )
+                    except Exception:
+                        provider = "pollinations"
+                        video_path, poster_path = generate_local_branded_video(
+                            tenant_id=tenant_id,
+                            title=title,
+                            hook=hook,
+                            cta=cta,
+                            pillar=pillar,
+                            brand_name=brand_name,
+                            colors=colors,
+                            platform=platform,
+                            aspect_ratio=aspect_ratio,
+                            width=width,
+                            height=height,
+                            duration_seconds=duration_sec,
+                            provider=provider,
+                            prompt=prompt_used,
+                            scene1_prompt=s1_prompt,
+                            scene2_prompt=s2_prompt,
+                        )
+                elif provider == "comfyui":
+                    try:
+                        video_path, poster_path = generate_comfyui_video(
+                            tenant_id=tenant_id,
+                            title=title,
+                            hook=hook,
+                            cta=cta,
+                            pillar=pillar,
+                            brand_name=brand_name,
+                            colors=colors,
+                            platform=platform,
+                            aspect_ratio=aspect_ratio,
+                            width=width,
+                            height=height,
+                            duration_seconds=duration_sec,
+                            prompt=prompt_used,
+                            scene1_prompt=s1_prompt,
+                            scene2_prompt=s2_prompt,
+                        )
+                    except Exception:
+                        provider = "pollinations"
+                        video_path, poster_path = generate_local_branded_video(
+                            tenant_id=tenant_id,
+                            title=title,
+                            hook=hook,
+                            cta=cta,
+                            pillar=pillar,
+                            brand_name=brand_name,
+                            colors=colors,
+                            platform=platform,
+                            aspect_ratio=aspect_ratio,
+                            width=width,
+                            height=height,
+                            duration_seconds=duration_sec,
+                            provider=provider,
+                            prompt=prompt_used,
+                            scene1_prompt=s1_prompt,
+                            scene2_prompt=s2_prompt,
+                        )
+                elif provider == "fal":
                     try:
                         video_path, poster_path = generate_fal_ai_video(
                             tenant_id=tenant_id,
@@ -249,9 +332,23 @@ def visual_generation(state: PostState, max_retries: int = 2) -> dict:
                     )
                     return ("local", p)
 
-            if provider in {"fal", "together", "openai", "gemini"}:
+            if provider in {"fal", "together", "openai", "gemini", "comfyui", "creatomate"}:
                 try:
-                    if provider == "fal":
+                    if provider == "creatomate":
+                        file_path = generate_creatomate_image(
+                            tenant_id=tenant_id,
+                            width=width,
+                            height=height,
+                            brand_name=brand_name,
+                            title=title,
+                            hook=hook,
+                            cta=cta,
+                            pillar=pillar,
+                            colors=colors,
+                        )
+                    elif provider == "comfyui":
+                        file_path = generate_comfyui_image(prompt_used, tenant_id, **common_meta)
+                    elif provider == "fal":
                         file_path = generate_fal_image(prompt_used, tenant_id, aspect_ratio, **common_meta)
                     elif provider == "together":
                         file_path = generate_together_image(prompt_used, tenant_id, **common_meta)
@@ -261,9 +358,9 @@ def visual_generation(state: PostState, max_retries: int = 2) -> dict:
                         file_path = generate_gemini_imagen(prompt_used, tenant_id, aspect_ratio, **common_meta)
                 except Exception as prov_exc:
                     msg = str(prov_exc)
-                    if any(
+                    if provider in {"comfyui", "creatomate"} or any(
                         tok in msg
-                        for tok in ("400", "401", "402", "403", "429", "Exhausted balance", "insufficient_quota", "Erreur OpenAI", "Erreur Google Imagen", "Erreur fal.ai", "manquant")
+                        for tok in ("400", "401", "402", "403", "429", "Exhausted balance", "insufficient_quota", "Erreur OpenAI", "Erreur Google Imagen", "Erreur fal.ai", "Erreur Creatomate", "manquant")
                     ):
                         provider, file_path = _fallback_pollinations_or_local()
                     else:

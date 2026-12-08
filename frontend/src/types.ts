@@ -140,6 +140,8 @@ export interface PostRecord {
   quality_report?: QualityReport;
   status: string;
   version: number;
+  scheduled_at?: string | null;
+  created_at?: string;
   media?: PostMediaItem[];
   media_url?: string;
   updated_at?: string;
@@ -153,6 +155,17 @@ export interface RunWorkflowResponse {
   content_plan: ContentPlan;
   visual_asset: VisualAsset;
   post: PostRecord;
+  posts?: PostRecord[];
+}
+
+export interface SchedulerRunResponse {
+  published_count: number;
+  published: Array<{
+    post_id: string;
+    platform: string;
+    title: string;
+    status: string;
+  }>;
 }
 
 export interface PlatformPublicationItem {
@@ -229,4 +242,22 @@ export interface ConfigStatus {
   llm_configured: boolean;
   llm_provider: string;
   image_provider: string;
+  meta_mock_mode?: boolean;
+}
+
+export interface DiscoveredFacebookPage {
+  page_id: string;
+  name: string;
+  category?: string;
+  instagram_business_id?: string;
+  instagram_username?: string;
+  has_pages_manage_posts?: boolean;
+}
+
+export interface VerifySocialResult {
+  ok: boolean;
+  sandbox: boolean;
+  id: string;
+  name: string;
+  message: string;
 }
